@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bocetos V3 — Planificador 12S</title>
+<!-- Boceto estático de referencia visual. NO es código de producción. Datos de ejemplo. -->
+<style>
+  :root{--bg:#F8F9FA;--surface:#FFF;--border:#E2E8F0;--text:#1A202C;--muted:#4A5568;--slate:#64748B;--accent:#2B6CB0;--done:#1E6F4E;--warn:#9C4221}
+  @media (prefers-color-scheme:dark){:root{--bg:#0B0B0C;--surface:#121212;--border:#2D3748;--text:#EDF2F7;--muted:#A0AEC0;--slate:#94A3B8;--accent:#63B3ED;--done:#2F855A;--warn:#F6AD55}}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,sans-serif;background:#CBD5E0;color:var(--text);padding:24px}
+  @media (prefers-color-scheme:dark){body{background:#000}}
+  header.top{max-width:1400px;margin:0 auto 16px;color:#1A202C}
+  @media (prefers-color-scheme:dark){header.top{color:#EDF2F7}}
+  header.top h1{margin:0 0 8px;font-size:22px}
+  header.top p{margin:0;font-size:14px}
+  .rail{display:flex;gap:24px;overflow-x:auto;padding-bottom:16px;align-items:flex-start}
+  .col{flex:0 0 360px}
+  .col h2.cap{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em}
+  .phone{width:360px;height:740px;background:var(--bg);border:8px solid #1A202C;border-radius:32px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+  .scr{flex:1;overflow-y:auto;padding:16px 16px 96px}
+  .hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+  .hdr h3{margin:0;font-size:20px}
+  .hdr small{color:var(--muted);display:block;font-size:13px}
+  .icon{width:40px;height:40px;border-radius:8px;border:1px solid var(--border);display:grid;place-items:center;background:var(--surface);color:var(--muted)}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:16px}
+  .lbl{font-size:12px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.05em;margin:0 0 8px}
+  .row{display:flex;align-items:center;gap:12px;min-height:44px}
+  .chk{width:28px;height:28px;border-radius:8px;border:2px solid var(--slate);flex:0 0 auto;display:grid;place-items:center;color:#fff;font-size:16px}
+  .chk.on{background:var(--done);border-color:var(--done)}
+  .grow{flex:1}
+  .sub{font-size:13px;color:var(--muted)}
+  .pill{font-size:12px;padding:2px 8px;border-radius:8px;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+  .pill.acc{border-color:var(--accent);color:var(--accent)}
+  .bar{height:8px;border-radius:8px;background:var(--border);overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  .bar.ok i{background:var(--done)}
+  .btn{min-height:44px;border-radius:8px;border:1px solid var(--accent);background:transparent;color:var(--accent);font:inherit;font-weight:600;padding:0 16px;width:100%}
+  .btn.pri{background:var(--accent);color:var(--surface)}
+  .nav{position:absolute;bottom:0;left:0;right:0;height:64px;background:var(--surface);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(5,1fr)}
+  .nav span{display:grid;place-items:center;font-size:12px;color:var(--muted)}
+  .nav span.on{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}
+  .fab{position:absolute;right:16px;bottom:80px;width:56px;height:56px;border-radius:16px;background:var(--accent);color:var(--surface);display:grid;place-items:center;font-size:28px}
+  .ringwrap{display:flex;align-items:center;gap:16px}
+  .ring{position:relative;flex:0 0 auto}
+  .ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:15px}
+  .days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+  .day{border:1px solid var(--border);border-radius:8px;padding:8px 0;font-size:12px;background:var(--surface)}
+  .day .dot{width:12px;height:12px;border-radius:50%;margin:4px auto 0;border:2px solid var(--slate)}
+  .dot.c{background:var(--done);border-color:var(--done)}
+  .dot.t{background:linear-gradient(90deg,var(--done) 50%,transparent 50%);border-color:var(--done)}
+  .dot.f{border-color:var(--warn);border-style:dashed}
+  .day.today{border:2px solid var(--accent)}
+  .months{display:flex;justify-content:space-around;text-align:center}
+  .route{position:relative;padding-left:40px}
+  .route:before{content:"";position:absolute;left:15px;top:8px;bottom:8px;width:2px;background:var(--border)}
+  .step{position:relative;margin-bottom:12px}
+  .step .n{position:absolute;left:-40px;top:4px;width:32px;height:32px;border-radius:50%;border:2px solid var(--slate);background:var(--bg);display:grid;place-items:center;font-size:12px;font-weight:700}
+  .step.done .n{background:var(--done);border-color:var(--done);color:#fff}
+  .step.now .n{border:3px solid var(--accent);color:var(--accent);width:36px;height:36px;left:-42px}
+  .step.now .card{border:2px solid var(--accent)}
+  .step .card{padding:12px;margin:0}
+  .step.moved .n{border-style:dashed}
+  .sm{margin:8px 0 0 0;padding:0;list-style:none;font-size:13px}
+  .sm li{display:flex;gap:8px;align-items:center;min-height:32px}
+  .sm .chk{width:20px;height:20px;border-radius:6px;font-size:12px}
+  .stepper{display:flex;gap:4px;margin-bottom:16px}
+  .stepper i{flex:1;height:6px;border-radius:4px;background:var(--border)}
+  .stepper i.on{background:var(--accent)}
+  .tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+  .tabs span{font-size:12px;padding:4px 8px;border-radius:8px;border:1px solid var(--border);color:var(--muted)}
+  .tabs span.on{border-color:var(--accent);color:var(--accent);font-weight:700}
+  .note{font-size:12px;color:#1A202C;background:#FEFCBF;border-radius:8px;padding:8px;margin-top:8px;line-height:1.4}
+  .prop{border-left:4px solid var(--accent)}
+  .q{display:flex;gap:12px;align-items:center}
+  .q .num{width:36px;height:36px;border-radius:8px;background:var(--accent);color:var(--surface);display:grid;place-items:center;font-weight:700;flex:0 0 auto}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Planificador 12S — Bocetos V3 (5 ventanas)</h1>
+  <p>Ejemplo: Q1 = "Conseguir trabajo estable" (métrica anticipada: CV enviados). Las otras áreas viven como hábitos con TMV. Deslizá horizontalmente. Las notas amarillas son aclaraciones de diseño y no van en la app.</p>
+</header>
+
+<div class="rail">
+
+<!-- ================= PLAN (ventana variable) ================= -->
+<div class="col">
+  <h2 class="cap">1 · Plan (estado: agenda_domingo)</h2>
+  <div class="phone"><div class="scr">
+    <div class="hdr"><div><h3>Agenda del domingo</h3><small>Semana 3 → 4 · Q1</small></div><div class="icon">⚙</div></div>
+    <div class="tabs"><span>armando</span><span class="on">agenda_domingo</span><span>vista</span></div>
+    <div class="stepper"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+    <p class="lbl">Paso 4 de 5 · Planificar la semana</p>
+    <div class="card">
+      <p class="lbl">Paso de la ruta · Semana 4</p>
+      <div style="font-weight:700">3 CV presenciales + 5 CV web</div>
+      <div class="sub">Variante nueva: presencial (saliendo a caminar)</div>
+    </div>
+    <div class="card">
+      <p class="lbl">Acciones de la semana (máx. 3)</p>
+      <div class="row"><span class="q"><span class="num">1</span></span><div class="grow">Enviar 5 CV web<div class="sub">Lun · Mar · Jue — Roca</div></div></div>
+      <div class="row"><span class="q"><span class="num">2</span></span><div class="grow">Entregar 3 CV en persona<div class="sub">Mié · Vie — Roca</div></div></div>
+      <div class="row"><span class="q"><span class="num">3</span></span><div class="grow">Practicar respuesta "contame de vos"<div class="sub">Sáb — bloque tarde</div></div></div>
+    </div>
+    <div class="card">
+      <p class="lbl">Inbox procesado</p>
+      <div class="sub">2 a "No hacer" · 1 a la semana · 0 pendientes</div>
+    </div>
+    <button class="btn pri">Siguiente: revisar hábitos</button>
+    <div class="note">La ventana cambia según estadoPlan: <b>armando</b> = asistente "Paso n de N"; <b>agenda_domingo</b> = este ritual de 5 pasos; <b>vista</b> = anillos y barras de progreso de las 4 áreas.</div>
+  </div>
+  <div class="fab">+</div>
+  <nav class="nav"><span class="on">Plan</span><span>Hoy</span><span>Semana</span><span>Trim.</span><span>Año</span></nav>
+  </div>
+</div>
+
+<!-- ================= HOY ================= -->
+<div class="col">
+  <h2 class="cap">2 · Hoy (inicio)</h2>
+  <div class="phone"><div class="scr">
+    <div class="hdr"><div><h3>Miércoles 13</h3><small>Mañana · semana 3 de 12</small></div><div class="icon">⚙</div></div>
+    <div class="card ringwrap">
+      <div class="ring" data-ring="40" data-size="72"></div>
+      <div class="grow"><div style="font-weight:700">Progreso de hoy</div><div class="sub">tareas 1/3 · hábitos 1/2</div></div>
+    </div>
+    <div class="card">
+      <p class="lbl">Roca · mañana</p>
+      <div class="row"><span class="chk"></span><div class="grow"><b>Enviar 4 CV web</b><div class="sub">→ Camino Q1</div></div></div>
+    </div>
+    <div class="card">
+      <p class="lbl">Camino</p>
+      <div class="row" style="min-height:0"><div class="grow">Semana 3 · 10 CV web</div><span class="pill acc">6/10</span></div>
+      <div class="bar" style="margin-top:8px"><i style="width:60%"></i></div>
+    </div>
+    <div class="card">
+      <p class="lbl">Bloque tarde</p>
+      <div class="row"><span class="chk on">✓</span><div class="grow">Actualizar LinkedIn</div></div>
+      <div class="row"><span class="chk"></span><div class="grow">Pagar monotributo</div></div>
+    </div>
+    <div class="card">
+      <p class="lbl">Hábitos · TMV</p>
+      <div class="row"><span class="chk on">✓</span><div class="grow">Gym<div class="sub">Mínimo: 10 flexiones · racha 9</div></div></div>
+      <div class="row"><span class="chk"></span><div class="grow">Inglés<div class="sub">Si termino de cenar, entonces 1 lección · mín. 5 min</div></div></div>
+    </div>
+    <div class="card prop">
+      <p class="lbl">Checkpoint de mitad de semana</p>
+      <div class="sub">Vas 6/10 en el paso y es miércoles: vas bien. Sin cambios propuestos.</div>
+    </div>
+    <button class="btn">Día difícil → solo TMV</button>
+    <div class="note">De mañana se muestra arriba la Roca; de tarde, el bloque tarde; de noche, el cierre y el TMV pendiente.</div>
+  </div>
+  <div class="fab">+</div>
+  <nav class="nav"><span>Plan</span><span class="on">Hoy</span><span>Semana</span><span>Trim.</span><span>Año</span></nav>
+  </div>
+</div>
+
+<!-- ================= SEMANA ================= -->
+<div class="col">
+  <h2 class="cap">3 · Semana</h2>
+  <div class="phone"><div class="scr">
+    <div class="hdr"><div><h3>Semana 3</h3><small>11 – 17 ene · Q1</small></div><div class="icon">⚙</div></div>
+    <div class="card">
+      <div class="days">
+        <div class="day">L<div class="dot c"></div></div>
+        <div class="day">M<div class="dot t"></div></div>
+        <div class="day today">X<div class="dot"></div></div>
+        <div class="day">J<div class="dot"></div></div>
+        <div class="day">V<div class="dot"></div></div>
+        <div class="day">S<div class="dot"></div></div>
+        <div class="day">D<div class="dot"></div></div>
+      </div>
+      <div class="sub" style="margin-top:8px">● cumplido · ◐ TMV · ○ pendiente · ┄ fallado</div>
+    </div>
+    <p class="lbl">Objetivos de la semana</p>
+    <div class="card">
+      <div class="row" style="min-height:0"><div class="grow"><b>Enviar 10 CV web</b></div><span class="pill">6/10</span></div>
+      <div class="bar" style="margin:8px 0"><i style="width:60%"></i></div>
+      <div class="sub">Lun 3 ✓ · Mar 3 ✓ · Mié 4 · Jue —</div>
+    </div>
+    <div class="card">
+      <div class="row" style="min-height:0"><div class="grow"><b>Pedir 2 referencias</b></div><span class="pill">1/2</span></div>
+      <div class="bar" style="margin-top:8px"><i style="width:50%"></i></div>
+    </div>
+    <div class="card">
+      <div class="row" style="min-height:0"><div class="grow"><b>Practicar pitch 3 veces</b></div><span class="pill">0/3</span></div>
+      <div class="bar" style="margin-top:8px"><i style="width:0%"></i></div>
+    </div>
+    <div class="card">
+      <p class="lbl">Hábitos de la semana</p>
+      <div class="row" style="min-height:32px"><div class="grow">Gym</div><span class="sub">✓ ✓ · · · · ·</span></div>
+      <div class="row" style="min-height:32px"><div class="grow">Inglés</div><span class="sub">✓ ┄ · · · · ·</span></div>
+    </div>
+    <div class="note">Tocar un día abre sus tareas (se marcan igual que en Hoy). Tocar un objetivo lista sus tareas vinculadas.</div>
+  </div>
+  <div class="fab">+</div>
+  <nav class="nav"><span>Plan</span><span>Hoy</span><span class="on">Semana</span><span>Trim.</span><span>Año</span></nav>
+  </div>
+</div>
+
+<!-- ================= TRIMESTRE ================= -->
+<div class="col">
+  <h2 class="cap">4 · Trimestre</h2>
+  <div class="phone"><div class="scr">
+    <div class="hdr"><div><h3>Q1 · Conseguir trabajo estable</h3><small>Métrica: CV enviados 21/80 · semana 3 de 12 (+1 de revisión)</small></div></div>
+    <div class="card months">
+      <div><div class="ring" data-ring="52" data-size="80"></div><div class="sub" style="margin-top:4px">Mes 1<br>sem 1–4</div></div>
+      <div><div class="ring" data-ring="0" data-size="80"></div><div class="sub" style="margin-top:4px">Mes 2<br>sem 5–8</div></div>
+      <div><div class="ring" data-ring="0" data-size="80"></div><div class="sub" style="margin-top:4px">Mes 3<br>sem 9–12</div></div>
+    </div>
+    <p class="lbl">Ruta</p>
+    <div class="route">
+      <div class="step done"><span class="n">✓</span><div class="card"><b>S1 · Armar CV</b><div class="sub">CV + LinkedIn listos</div></div></div>
+      <div class="step done"><span class="n">✓</span><div class="card"><b>S2 · 5 CV web</b><div class="sub">5/5</div></div></div>
+      <div class="step now"><span class="n">S3</span><div class="card"><b>10 CV web</b><div class="bar" style="margin-top:8px"><i style="width:60%"></i></div><div class="sub" style="margin-top:4px">6/10 · actual</div></div></div>
+      <div class="step"><span class="n">S4</span><div class="card"><b>3 presenciales + 5 web</b> <span class="pill">variante</span></div></div>
+      <div class="step moved"><span class="n">S5</span><div class="card"><b>3 presenciales + 10 web</b> <span class="pill">movido de S4</span></div></div>
+      <div class="step"><span class="n">⚡</span><div class="card"><b>Entrevista</b> <span class="pill acc">evento</span>
+        <ul class="sm">
+          <li><span class="chk"></span>Aprender algo de la empresa</li>
+          <li><span class="chk"></span>Explicar un proyecto propio</li>
+          <li><span class="chk"></span>Defender un punto</li>
+          <li><span class="chk"></span>Probar otra actitud</li>
+        </ul></div></div>
+      <div class="step"><span class="n">S13</span><div class="card"><b>Revisión de trimestre</b><div class="sub">Cierre de Q1 + detalle de la ruta de Q2</div></div></div>
+    </div>
+    <div class="note">Los pasos futuros se ven normales (sin bloqueo). "Evento" no tiene semana fija: se pasa a un día cuando aparece una entrevista.</div>
+  </div>
+  <div class="fab">+</div>
+  <nav class="nav"><span>Plan</span><span>Hoy</span><span>Semana</span><span class="on">Trim.</span><span>Año</span></nav>
+  </div>
+</div>
+
+<!-- ================= AÑO ================= -->
+<div class="col">
+  <h2 class="cap">5 · Año</h2>
+  <div class="phone"><div class="scr">
+    <div class="hdr"><div><h3>2027</h3><small>Misión: "Construir una vida estable y con energía"</small></div><div class="icon">⚙</div></div>
+    <div class="card ringwrap">
+      <div class="ring" data-ring="7" data-size="72"></div>
+      <div class="grow"><div style="font-weight:700">Progreso del año</div><div class="sub">Q1 en curso · 3 por venir</div></div>
+    </div>
+    <div class="card">
+      <div class="row" style="min-height:0"><span class="pill acc">Q1</span><div class="grow"><b>Conseguir trabajo estable</b></div><span class="sub">26%</span></div>
+      <div class="bar" style="margin:8px 0"><i style="width:26%"></i></div>
+      <ul class="sm">
+        <li>Mes 1 · CV listo y 20 enviados <span class="pill">editar</span></li>
+        <li>Mes 2 · 5 entrevistas <span class="pill">mover</span></li>
+        <li>Mes 3 · 1 oferta firmada <span class="pill">completar</span></li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="row" style="min-height:0"><span class="pill">Q2</span><div class="grow"><b>Ir al gym</b></div><span class="sub">TMV activo</span></div>
+      <div class="sub">3 hitos · ruta detallada en la semana 13 de Q1</div>
+    </div>
+    <div class="card">
+      <div class="row" style="min-height:0"><span class="pill">Q3</span><div class="grow"><b>Aprender inglés</b></div><span class="sub">TMV activo</span></div>
+      <div class="sub">3 hitos · sin detallar</div>
+    </div>
+    <div class="card">
+      <div class="row" style="min-height:0"><span class="pill">Q4</span><div class="grow"><b>Conseguir pareja</b></div><span class="sub">—</span></div>
+      <div class="sub">3 hitos · sin detallar</div>
+    </div>
+    <div class="card">
+      <p class="lbl">Áreas (rueda de la vida)</p>
+      <div class="row" style="min-height:28px"><div class="grow sub">Trabajo</div><div class="bar" style="width:55%"><i style="width:40%"></i></div></div>
+      <div class="row" style="min-height:28px"><div class="grow sub">Salud</div><div class="bar" style="width:55%"><i style="width:60%"></i></div></div>
+      <div class="row" style="min-height:28px"><div class="grow sub">Relaciones</div><div class="bar" style="width:55%"><i style="width:50%"></i></div></div>
+    </div>
+  </div>
+  <div class="fab">+</div>
+  <nav class="nav"><span>Plan</span><span>Hoy</span><span>Semana</span><span>Trim.</span><span class="on">Año</span></nav>
+  </div>
+</div>
+
+</div>
+
+<script>
+  // Solo para dibujar los anillos del boceto.
+  document.querySelectorAll('[data-ring]').forEach(function (el) {
+    var p = +el.dataset.ring, s = +el.dataset.size, sw = 8, r = (s - sw) / 2, c = 2 * Math.PI * r;
+    el.style.width = s + 'px'; el.style.height = s + 'px';
+    el.innerHTML = '<svg width="' + s + '" height="' + s + '" style="transform:rotate(-90deg)">' +
+      '<circle cx="' + s/2 + '" cy="' + s/2 + '" r="' + r + '" fill="none" stroke="var(--border)" stroke-width="' + sw + '"/>' +
+      '<circle cx="' + s/2 + '" cy="' + s/2 + '" r="' + r + '" fill="none" stroke="var(--' + (p >= 100 ? 'done' : 'accent') + ')" stroke-width="' + sw + '" stroke-linecap="round" stroke-dasharray="' + c + '" stroke-dashoffset="' + (c * (1 - p / 100)) + '"/></svg>' +
+      '<b>' + p + '%</b>';
+  });
+</script>
+</body>
+</html>

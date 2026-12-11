@@ -128,14 +128,15 @@ test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LW
     const stateBody = await rState.json();
     assert.equal(stateBody.tareas.length, 3);
 
-    // 5) Metas: LWW y rechazo de 4ª meta activa en servidor (RN003 -> 400)
+    // 5) Metas V3: LWW (trimestres 1, 2, 3) y rechazo de 2ª meta activa en el mismo trimestre (RN003 -> 400)
     const metas3 = [1, 2, 3].map((i) => ({
       id: `m${i}`,
       titulo: `Meta ${i}`,
       metricaNombre: 'capítulos',
       valorActual: 1,
       valorObjetivo: 10,
-      fechaFin: '2027-03-04',
+      fechaFin: `2027-0${i * 3}-15`,
+      trimestre: i,
       activa: true,
       updatedAt: 1000,
       deleted: false,
@@ -163,18 +164,19 @@ test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LW
     assert.equal(lwwBody.metas.find((m) => m.id === 'm1').valorActual, 5);
     assert.equal(lwwBody.metas.find((m) => m.id === 'm2').valorActual, 1);
 
-    // 4ª meta activa -> 400 LIMITE_METAS
+    // 2ª meta activa en trimestre 1 -> 400 LIMITE_METAS
     const rMeta400 = await fetch(`${baseUrl}/api/sync`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
         metas: [{
           id: 'm4',
-          titulo: 'Meta 4',
+          titulo: 'Meta duplicada T1',
           metricaNombre: 'horas',
           valorActual: 0,
           valorObjetivo: 20,
-          fechaFin: '2027-03-04',
+          fechaFin: '2027-03-25',
+          trimestre: 1,
           activa: true,
           updatedAt: 3000,
           deleted: false,
@@ -184,8 +186,64 @@ test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LW
     assert.equal(rMeta400.status, 400);
     const errMeta = await rMeta400.json();
     assert.equal(errMeta.codigo, 'LIMITE_METAS');
+
+    // 6) Entidades V3: sync LWW + borrado lógico + rechazo 4º PasoRuta en misma semana (RN003)
+    const rV3Ok = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        planesAnuales: [{ id: 'pa1', anio: 2027, mision: 'Crecer', evaluacionAreas: { trabajo: 7 }, updatedAt: 1000, deleted: false }],
+        pasosRuta: [1, 2, 3].map((i) => ({
+          id: `p${i}`, metaId: 'm1', semana: 3, titulo: `Paso ${i}`, cantidadObjetivo: 5, unidad: 'CV', estado: 'pendiente', updatedAt: 1000, deleted: false,
+        })),
+        registrosDias: [{ id: '2026-12-10', fecha: '2026-12-10', estado: 'tmv', diaDificil: true, updatedAt: 1000, deleted: false }],
+        inbox: [{ id: 'i1', texto: 'Revisar apuntes', procesado: false, updatedAt: 1000, deleted: false }],
+        historialAjustes: [{ id: 'h1', fecha: '2026-12-10', tipo: 'activar_tmv', detalle: 'Día difícil', updatedAt: 1000, deleted: false }],
+      }),
+    });
+    assert.equal(rV3Ok.status, 200);
+    const v3Body = await rV3Ok.json();
+    assert.equal(v3Body.planesAnuales.length, 1);
+    assert.equal(v3Body.pasosRuta.length, 3);
+    assert.equal(v3Body.inbox.length, 1);
+
+    // 4º PasoRuta activo en misma semana/meta -> 400 LIMITE_ACCIONES_SEMANA
+    const rPaso400 = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        pasosRuta: [{
+          id: 'p4', metaId: 'm1', semana: 3, titulo: 'Paso 4', cantidadObjetivo: 1, estado: 'pendiente', updatedAt: 2000, deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rPaso400.status, 400);
+    const errPaso = await rPaso400.json();
+    assert.equal(errPaso.codigo, 'LIMITE_ACCIONES_SEMANA');
+
+    // Borrado lógico de inbox
+    const rDelInbox = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        inbox: [{ id: 'i1', texto: 'Revisar apuntes', procesado: true, updatedAt: 2000, deleted: true }],
+      }),
+    });
+    assert.equal(rDelInbox.status, 200);
+    const delBody = await rDelInbox.json();
+    assert.equal(delBody.inbox[0].deleted, true);
   } finally {
     server.close();
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
   }
+});
+
+test('Payload de notificación miércoles y domingo desde estado guardado', () => {
+  const tz = 'America/Argentina/Buenos_Aires';
+  const miercoles = new Date('2026-12-09T12:00:00Z');
+  const domingo = new Date('2026-12-06T12:00:00Z');
+  const pMiercoles = construirPayloadHoyDesdeEstado({ tareas: [], habitos: [], registrosHabitos: [] }, tz, miercoles);
+  const pDomingo = construirPayloadHoyDesdeEstado({ tareas: [], habitos: [], registrosHabitos: [] }, tz, domingo);
+  assert.match(pMiercoles.body, /^Checkpoint de mitad de semana\n/);
+  assert.match(pDomingo.body, /^Es hora de planificar la semana\n/);
 });

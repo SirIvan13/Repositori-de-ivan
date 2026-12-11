@@ -1,29 +1,41 @@
 import {
-  MAX_METAS_ACTIVAS,
+  MAX_METAS_ANUALES,
   MAX_TAREAS_DIARIAS,
   agregarTareaDiaria,
   calcularCumplimiento,
   calcularSemanaActualMeta,
   cambiarEstadoTarea,
   crearHabito,
+  estadoDia,
+  estadoPlan,
+  evaluarAdaptacion,
+  inferirTrimestre,
   marcarHighlight,
   moverTareaANoHacer,
   obtenerTareasActivas,
+  progresoPaso,
+  progresoSemana,
+  rachaFlexible,
   validarMeta12S,
 } from '/domain/reglas.js';
 import {
   ICON_AJUSTES,
+  ICON_ANIO,
   ICON_CHECK,
   ICON_HABIT,
   ICON_HOY,
   ICON_METAS,
+  ICON_PLAN,
   ICON_PLUS,
+  ICON_ROUTE,
+  ICON_SEMANA,
+  ICON_SHIELD,
   ICON_STAR,
 } from '/icons.js';
 
 const STORAGE_KEY = 'planificador12s_sync_v1';
 const TOKEN_KEY = 'planificador12s_sync_token';
-const RING_CIRCUMFERENCE = 2 * Math.PI * 32; // ~201.06
+const RING_CIRCUMFERENCE = 2 * Math.PI * 32;
 
 function formatoFechaISO(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -48,24 +60,33 @@ function cargarEstado() {
     habitos: [],
     registrosHabitos: [],
     metas: [],
-    pendientes: { tareas: {}, habitos: {}, registrosHabitos: {}, metas: {} },
+    planesAnuales: [],
+    pasosRuta: [],
+    registrosDias: [],
+    inbox: [],
+    cierresSemanales: [],
+    historialAjustes: [],
+    pendientes: {
+      tareas: {},
+      habitos: {},
+      registrosHabitos: {},
+      metas: {},
+      planesAnuales: {},
+      pasosRuta: {},
+      registrosDias: {},
+      inbox: {},
+      cierresSemanales: {},
+      historialAjustes: {},
+    },
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw);
     return {
-      lastSync: parsed.lastSync || 0,
-      tareas: parsed.tareas || [],
-      habitos: parsed.habitos || [],
-      registrosHabitos: parsed.registrosHabitos || [],
-      metas: parsed.metas || [],
-      pendientes: {
-        tareas: parsed.pendientes?.tareas || {},
-        habitos: parsed.pendientes?.habitos || {},
-        registrosHabitos: parsed.pendientes?.registrosHabitos || {},
-        metas: parsed.pendientes?.metas || {},
-      },
+      ...base,
+      ...parsed,
+      pendientes: { ...base.pendientes, ...(parsed.pendientes || {}) },
     };
   } catch {
     return base;
@@ -73,7 +94,6 @@ function cargarEstado() {
 }
 
 let state = cargarEstado();
-let fechaSeleccionada = formatoFechaISO();
 let vistaActual = 'hoy';
 let expandedRowKey = null;
 let tareaPendienteNoHacer = '';
@@ -81,21 +101,29 @@ let sincronizando = false;
 let undoAction = null;
 let undoTimer = null;
 
-// Íconos estáticos de navegación y FAB
+// Íconos de navegación, cabecera y botones
+document.getElementById('ico-plan').innerHTML = ICON_PLAN;
 document.getElementById('ico-hoy').innerHTML = ICON_HOY;
-document.getElementById('ico-metas').innerHTML = ICON_METAS;
+document.getElementById('ico-semana').innerHTML = ICON_SEMANA;
+document.getElementById('ico-trimestre').innerHTML = ICON_METAS;
+document.getElementById('ico-anio').innerHTML = ICON_ANIO;
 document.getElementById('ico-ajustes').innerHTML = ICON_AJUSTES;
+document.getElementById('ico-shield').innerHTML = ICON_SHIELD;
 document.getElementById('btn-fab').innerHTML = ICON_PLUS;
 
 function guardarEstado() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
-function obtenerTareasDelDia(fecha = fechaSeleccionada) {
+function fechaHoy() {
+  return formatoFechaISO();
+}
+
+function obtenerTareasDelDia(fecha = fechaHoy()) {
   return state.tareas.filter((t) => !t.deleted && t.fecha === fecha);
 }
 
-function obtenerHabitosDelDia(fecha = fechaSeleccionada) {
+function obtenerHabitosDelDia(fecha = fechaHoy()) {
   const registros = new Map(
     state.registrosHabitos
       .filter((r) => !r.deleted && r.fecha === fecha)
@@ -104,6 +132,11 @@ function obtenerHabitosDelDia(fecha = fechaSeleccionada) {
   return state.habitos
     .filter((h) => !h.deleted)
     .map((h) => ({ ...h, estadoHoy: registros.get(h.id) || 'pendiente' }));
+}
+
+function obtenerRegistroDiaHoy() {
+  const f = fechaHoy();
+  return state.registrosDias.find((r) => !r.deleted && r.fecha === f) || null;
 }
 
 function mergeLWWLocal(actuales, entrantes) {
@@ -123,8 +156,7 @@ function setSyncEstado(texto) {
 }
 
 function actualizarEstadoRed() {
-  const offline = !navigator.onLine;
-  document.getElementById('badge-offline').classList.toggle('hidden', !offline);
+  document.getElementById('badge-offline').classList.toggle('hidden', navigator.onLine);
 }
 
 function mostrarErrorSync(texto) {
@@ -145,6 +177,19 @@ function actualizarVisibilidadToken() {
   const inputAj = document.getElementById('input-token-ajustes');
   if (inputAj && !inputAj.value && token) inputAj.value = token;
 }
+
+const COLECCIONES = [
+  'tareas',
+  'habitos',
+  'registrosHabitos',
+  'metas',
+  'planesAnuales',
+  'pasosRuta',
+  'registrosDias',
+  'inbox',
+  'cierresSemanales',
+  'historialAjustes',
+];
 
 async function sincronizar() {
   actualizarEstadoRed();
@@ -169,21 +214,21 @@ async function sincronizar() {
       Authorization: `Bearer ${token}`,
     };
 
-    const pTareas = Object.values(state.pendientes.tareas);
-    const pHabitos = Object.values(state.pendientes.habitos);
-    const pRegistros = Object.values(state.pendientes.registrosHabitos);
-    const pMetas = Object.values(state.pendientes.metas);
+    const bodyPush = {};
+    let hayPendientes = false;
+    for (const col of COLECCIONES) {
+      const vals = Object.values(state.pendientes[col] || {});
+      if (vals.length > 0) {
+        bodyPush[col] = vals;
+        hayPendientes = true;
+      }
+    }
 
-    if (pTareas.length || pHabitos.length || pRegistros.length || pMetas.length) {
+    if (hayPendientes) {
       const respPush = await fetch('/api/sync', {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          tareas: pTareas,
-          habitos: pHabitos,
-          registrosHabitos: pRegistros,
-          metas: pMetas,
-        }),
+        body: JSON.stringify(bodyPush),
       });
       if (respPush.status === 401) {
         setSyncEstado('token inválido');
@@ -194,11 +239,10 @@ async function sincronizar() {
       const dataPush = await respPush.json();
       if (!respPush.ok) throw new Error(dataPush.error || 'Error al sincronizar');
 
-      state.tareas = mergeLWWLocal(state.tareas, dataPush.tareas);
-      state.habitos = mergeLWWLocal(state.habitos, dataPush.habitos);
-      state.registrosHabitos = mergeLWWLocal(state.registrosHabitos, dataPush.registrosHabitos);
-      state.metas = mergeLWWLocal(state.metas, dataPush.metas);
-      state.pendientes = { tareas: {}, habitos: {}, registrosHabitos: {}, metas: {} };
+      for (const col of COLECCIONES) {
+        state[col] = mergeLWWLocal(state[col], dataPush[col]);
+        state.pendientes[col] = {};
+      }
       state.lastSync = dataPush.serverTime || Date.now();
     } else {
       const respPull = await fetch(`/api/state?since=${state.lastSync}`, { headers });
@@ -211,10 +255,9 @@ async function sincronizar() {
       const dataPull = await respPull.json();
       if (!respPull.ok) throw new Error(dataPull.error || 'Error al consultar estado');
 
-      state.tareas = mergeLWWLocal(state.tareas, dataPull.tareas);
-      state.habitos = mergeLWWLocal(state.habitos, dataPull.habitos);
-      state.registrosHabitos = mergeLWWLocal(state.registrosHabitos, dataPull.registrosHabitos);
-      state.metas = mergeLWWLocal(state.metas, dataPull.metas);
+      for (const col of COLECCIONES) {
+        state[col] = mergeLWWLocal(state[col], dataPull[col]);
+      }
       state.lastSync = dataPull.serverTime || Date.now();
     }
 
@@ -230,40 +273,89 @@ async function sincronizar() {
 }
 
 // Navegación
-const vistaHoy = document.getElementById('vista-hoy');
-const vistaMetas = document.getElementById('vista-metas');
-const vistaAjustes = document.getElementById('vista-ajustes');
-const tabHoy = document.getElementById('tab-hoy');
-const tabMetas = document.getElementById('tab-metas');
-const tabAjustes = document.getElementById('tab-ajustes');
+const vistas = {
+  plan: document.getElementById('vista-plan'),
+  hoy: document.getElementById('vista-hoy'),
+  semana: document.getElementById('vista-semana'),
+  trimestre: document.getElementById('vista-trimestre'),
+  anio: document.getElementById('vista-anio'),
+  ajustes: document.getElementById('vista-ajustes'),
+};
+const tabs = {
+  plan: document.getElementById('tab-plan'),
+  hoy: document.getElementById('tab-hoy'),
+  semana: document.getElementById('tab-semana'),
+  trimestre: document.getElementById('tab-trimestre'),
+  anio: document.getElementById('tab-anio'),
+  ajustes: document.getElementById('tab-ajustes'),
+};
+const titulos = {
+  plan: 'Plan',
+  hoy: 'Hoy',
+  semana: 'Semana',
+  trimestre: 'Trimestre',
+  anio: 'Año',
+  ajustes: 'Ajustes',
+};
 const btnFab = document.getElementById('btn-fab');
 const tituloVista = document.getElementById('titulo-vista');
 
 function mostrarVista(nombre) {
   vistaActual = nombre;
-  vistaHoy.classList.toggle('hidden', nombre !== 'hoy');
-  vistaMetas.classList.toggle('hidden', nombre !== 'metas');
-  vistaAjustes.classList.toggle('hidden', nombre !== 'ajustes');
-  tabHoy.classList.toggle('active', nombre === 'hoy');
-  tabMetas.classList.toggle('active', nombre === 'metas');
-  tabAjustes.classList.toggle('active', nombre === 'ajustes');
-
-  btnFab.classList.toggle('hidden', nombre === 'ajustes');
-  if (nombre === 'hoy') {
-    tituloVista.textContent = fechaSeleccionada === formatoFechaISO() ? 'Hoy' : 'Día';
-    btnFab.setAttribute('aria-label', 'Agregar tarea de hoy');
-  } else if (nombre === 'metas') {
-    tituloVista.textContent = 'Metas';
-    btnFab.setAttribute('aria-label', 'Nueva meta a 12 semanas');
-  } else {
-    tituloVista.textContent = 'Ajustes';
+  for (const [k, sec] of Object.entries(vistas)) {
+    sec.classList.toggle('hidden', k !== nombre);
   }
+  for (const [k, btn] of Object.entries(tabs)) {
+    btn.classList.toggle('active', k === nombre);
+  }
+  tituloVista.textContent = titulos[nombre] || 'Hoy';
+  btnFab.classList.toggle('hidden', nombre === 'ajustes');
 }
 
-tabHoy.addEventListener('click', () => mostrarVista('hoy'));
-tabMetas.addEventListener('click', () => mostrarVista('metas'));
-tabAjustes.addEventListener('click', () => mostrarVista('ajustes'));
+for (const [k, btn] of Object.entries(tabs)) {
+  btn.addEventListener('click', () => mostrarVista(k));
+}
 
+// FAB "+" -> Captura rápida en Inbox
+const inlineInbox = document.getElementById('inline-inbox');
+const inputInbox = document.getElementById('input-inbox');
+const inboxMsg = document.getElementById('inbox-msg');
+
+btnFab.addEventListener('click', () => {
+  inlineInbox.classList.remove('hidden');
+  inboxMsg.textContent = '';
+  inlineInbox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  inputInbox.focus();
+});
+
+document.getElementById('btn-cerrar-inbox').addEventListener('click', () => {
+  inlineInbox.classList.add('hidden');
+  inboxMsg.textContent = '';
+});
+
+document.getElementById('form-inbox').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const texto = inputInbox.value.trim();
+  if (!texto) {
+    inboxMsg.textContent = 'Escribe un pendiente antes de guardar.';
+    return;
+  }
+  const item = {
+    id: crypto.randomUUID(),
+    texto,
+    procesado: false,
+    updatedAt: Date.now(),
+    deleted: false,
+  };
+  state.inbox = mergeLWWLocal(state.inbox, [item]);
+  state.pendientes.inbox[item.id] = item;
+  inputInbox.value = '';
+  inboxMsg.textContent = 'Guardado en Inbox para el domingo.';
+  guardarEstado();
+  sincronizar();
+});
+
+// Alta de tarea inline en Hoy
 function abrirNuevaTareaInline() {
   const box = document.getElementById('inline-nueva-tarea');
   box.classList.remove('hidden');
@@ -272,60 +364,41 @@ function abrirNuevaTareaInline() {
   input.focus();
 }
 
+document.getElementById('btn-abrir-tarea').addEventListener('click', abrirNuevaTareaInline);
 document.getElementById('btn-cerrar-inline-tarea').addEventListener('click', () => {
   document.getElementById('inline-nueva-tarea').classList.add('hidden');
   document.getElementById('tarea-msg').textContent = '';
   document.getElementById('btn-forzar-no-hacer').classList.add('hidden');
 });
 
-btnFab.addEventListener('click', () => {
-  if (vistaActual === 'hoy') {
-    abrirNuevaTareaInline();
-  } else if (vistaActual === 'metas') {
-    limpiarFormMeta();
-    document.getElementById('card-form-meta').classList.remove('hidden');
-    document.getElementById('meta-titulo').focus();
-  }
+// Modo Día Difícil (TMV)
+document.getElementById('btn-dia-dificil').addEventListener('click', () => {
+  const f = fechaHoy();
+  const prev = obtenerRegistroDiaHoy();
+  const nuevoDiaDificil = !(prev && prev.diaDificil);
+  const tareasHoy = obtenerTareasDelDia(f);
+  const habitosHoy = obtenerHabitosDelDia(f);
+  const nuevoEstado = estadoDia({
+    fecha: f,
+    hoy: f,
+    tareasDia: tareasHoy,
+    habitosDia: habitosHoy,
+    registroDia: { ...(prev || {}), diaDificil: nuevoDiaDificil },
+  });
+  const reg = {
+    id: prev?.id || f,
+    fecha: f,
+    estado: nuevoEstado,
+    diaDificil: nuevoDiaDificil,
+    updatedAt: Date.now(),
+    deleted: false,
+  };
+  state.registrosDias = mergeLWWLocal(state.registrosDias, [reg]);
+  state.pendientes.registrosDias[reg.id] = reg;
+  guardarEstado();
+  render();
+  sincronizar();
 });
-
-// Franja de 7 días (lun–dom)
-function renderWeekStrip() {
-  const strip = document.getElementById('week-strip');
-  strip.innerHTML = '';
-  const hoyStr = formatoFechaISO();
-  const base = new Date(`${hoyStr}T12:00:00`);
-  const dayOfWeek = base.getDay(); // 0=dom..6=sab
-  const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  const nombres = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(base);
-    d.setDate(base.getDate() + diffToMon + i);
-    const iso = formatoFechaISO(d);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `day-pill ${iso === hoyStr ? 'today' : ''} ${iso === fechaSeleccionada ? 'selected' : ''}`;
-    btn.setAttribute('aria-label', `${nombres[i]} ${d.getDate()}`);
-    btn.setAttribute('aria-pressed', iso === fechaSeleccionada ? 'true' : 'false');
-
-    const lbl = document.createElement('span');
-    lbl.textContent = nombres[i];
-    const num = document.createElement('span');
-    num.className = 'day-num';
-    num.textContent = String(d.getDate());
-
-    btn.append(lbl, num);
-    btn.addEventListener('click', () => {
-      fechaSeleccionada = iso;
-      expandedRowKey = null;
-      if (vistaActual === 'hoy') {
-        tituloVista.textContent = iso === hoyStr ? 'Hoy' : 'Día';
-      }
-      render();
-    });
-    strip.appendChild(btn);
-  }
-}
 
 // Toast Deshacer (4s)
 function mostrarToastDeshacer(texto, onUndo) {
@@ -395,22 +468,145 @@ function toggleAcordeon(key) {
   render();
 }
 
+function obtenerMetaYCaminoActual() {
+  const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
+  const trimActual = inferirTrimestre(fechaHoy());
+  const metaActual =
+    metasActivas.find((m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === trimActual) ||
+    metasActivas[0] ||
+    null;
+  if (!metaActual) return { meta: null, paso: null, semana: 1 };
+
+  const semana = calcularSemanaActualMeta(metaActual.fechaFin);
+  const pasosMeta = state.pasosRuta.filter((p) => !p.deleted && p.estado !== 'movido' && p.metaId === metaActual.id);
+  const paso =
+    pasosMeta.find((p) => Number(p.semana) === semana && p.estado === 'pendiente') ||
+    pasosMeta.find((p) => Number(p.semana) === semana) ||
+    pasosMeta.find((p) => p.estado === 'pendiente') ||
+    null;
+  return { meta: metaActual, paso, semana };
+}
+
+function registrarDecisionPropuesta(propuesta, aceptada) {
+  const ajuste = {
+    id: crypto.randomUUID(),
+    fecha: fechaHoy(),
+    tipo: aceptada ? `aceptada:${propuesta.tipo}` : `descartada:${propuesta.tipo}`,
+    propuestaId: propuesta.id,
+    detalle: propuesta.titulo,
+    updatedAt: Date.now(),
+    deleted: false,
+  };
+  state.historialAjustes = mergeLWWLocal(state.historialAjustes, [ajuste]);
+  state.pendientes.historialAjustes[ajuste.id] = ajuste;
+  guardarEstado();
+  render();
+  sincronizar();
+}
+
+function renderPropuestaHoy(semanaActual) {
+  const box = document.getElementById('hoy-propuesta');
+  const ahora = new Date();
+  const progSem = progresoSemana({
+    semana: semanaActual,
+    pasos: state.pasosRuta,
+    tareas: state.tareas,
+  });
+  const propuestas = evaluarAdaptacion({
+    hoyFecha: fechaHoy(),
+    diaSemana: ahora.getDay(),
+    diaDelMes: ahora.getDate(),
+    semanaActual,
+    progresoSemanaActual: progSem.porcentaje,
+    pasos: state.pasosRuta,
+    cierresSemanales: state.cierresSemanales,
+  });
+
+  const resueltas = new Set(
+    state.historialAjustes
+      .filter((h) => !h.deleted && h.fecha === fechaHoy() && h.propuestaId)
+      .map((h) => h.propuestaId)
+  );
+  const pendiente = propuestas.find((p) => !resueltas.has(p.id)) || null;
+
+  if (!pendiente) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  document.getElementById('propuesta-titulo').textContent = pendiente.titulo;
+  document.getElementById('propuesta-desc').textContent = pendiente.descripcion;
+  document.getElementById('btn-aceptar-propuesta').onclick = () => registrarDecisionPropuesta(pendiente, true);
+  document.getElementById('btn-descartar-propuesta').onclick = () => registrarDecisionPropuesta(pendiente, false);
+}
+
+function renderCaminoHoy(meta, paso, semana) {
+  const cont = document.getElementById('hoy-camino');
+  cont.innerHTML = '';
+  const row = document.createElement('div');
+  row.className = 'row-main';
+  const ico = document.createElement('span');
+  ico.className = 'row-icon';
+  ico.innerHTML = ICON_ROUTE;
+
+  const text = document.createElement('div');
+  text.className = 'row-text';
+
+  if (!meta || !paso) {
+    const title = document.createElement('div');
+    title.className = 'muted';
+    title.textContent = meta
+      ? `Meta "${meta.titulo}" · Semana ${semana}/12 sin paso activo.`
+      : 'Sin meta trimestral ni ruta activa todavía.';
+    text.appendChild(title);
+    const btn = crearBotonSimple(meta ? 'Ver Trimestre' : 'Ir a Trimestre', () => mostrarVista('trimestre'));
+    row.append(ico, text, btn);
+  } else {
+    const prog = progresoPaso(paso, state.tareas);
+    const title = document.createElement('div');
+    title.className = 'item-title';
+    const varianteTxt = paso.variante ? ` (${paso.variante})` : '';
+    title.textContent = `Semana ${paso.semana} · ${paso.titulo}${varianteTxt}`;
+    const sub = document.createElement('div');
+    sub.className = 'habito-regla';
+    sub.textContent = `${meta.titulo} · ${prog.hechas}/${prog.total} (${prog.porcentaje}%)`;
+    text.append(title, sub);
+    row.append(ico, text);
+  }
+  cont.appendChild(row);
+}
+
 // Render principal
 function render() {
-  document.getElementById('fecha-hoy').textContent = fechaSeleccionada;
-  renderWeekStrip();
+  const hoy = fechaHoy();
+  document.getElementById('fecha-hoy').textContent = hoy;
 
-  const tareasHoy = obtenerTareasDelDia();
-  const habitosHoy = obtenerHabitosDelDia();
+  const tareasHoy = obtenerTareasDelDia(hoy);
+  const habitosHoy = obtenerHabitosDelDia(hoy);
+  const regDia = obtenerRegistroDiaHoy();
+  const esDiaDificil = Boolean(regDia && regDia.diaDificil);
+
+  const btnDif = document.getElementById('btn-dia-dificil');
+  btnDif.setAttribute('aria-pressed', esDiaDificil ? 'true' : 'false');
+
   const cumplimiento = calcularCumplimiento({ tareas: tareasHoy, habitos: habitosHoy });
   renderProgreso(cumplimiento);
+
+  const { meta, paso, semana } = obtenerMetaYCaminoActual();
+  renderPropuestaHoy(semana);
+  renderCaminoHoy(meta, paso, semana);
 
   const activas = obtenerTareasActivas(tareasHoy);
   const noHacer = tareasHoy.filter((t) => t.estado === 'no_hacer');
   document.getElementById('contador-tareas').textContent = `${activas.length}/${MAX_TAREAS_DIARIAS}`;
+  document.getElementById('btn-abrir-tarea').classList.toggle('hidden', activas.length >= MAX_TAREAS_DIARIAS);
 
-  // Orden: Highlight primero, luego pendientes/no_hecha, y las hechas al final
-  const ordenadas = [...activas].sort((a, b) => {
+  // En Día Difícil: mostrar solo Highlight (o si no hay, la lista normal)
+  const visibles = esDiaDificil
+    ? activas.filter((t) => t.esHighlight || t.estado === 'hecha')
+    : activas;
+
+  const ordenadas = [...visibles].sort((a, b) => {
     const aHecha = a.estado === 'hecha' ? 1 : 0;
     const bHecha = b.estado === 'hecha' ? 1 : 0;
     if (aHecha !== bHecha) return aHecha - bHecha;
@@ -474,6 +670,13 @@ function render() {
     title.textContent = t.titulo;
     textCol.appendChild(title);
 
+    if (esDiaDificil && t.esHighlight) {
+      const tmvTag = document.createElement('div');
+      tmvTag.className = 'habito-regla';
+      tmvTag.textContent = 'Regla 5 min (TMV)';
+      textCol.appendChild(tmvTag);
+    }
+
     const metaAsociada = t.metaId
       ? state.metas.find((m) => !m.deleted && m.id === t.metaId)
       : null;
@@ -523,6 +726,23 @@ function render() {
     listaTareas.appendChild(card);
   }
 
+  // Racha flexible (RN006)
+  const rachaInfo = rachaFlexible(
+    state.registrosDias.filter((r) => !r.deleted)
+  );
+  const rachaBar = document.getElementById('racha-resumen');
+  rachaBar.innerHTML = '';
+  const pill = document.createElement('span');
+  pill.className = 'racha-pill';
+  pill.textContent = `Racha flexible: ${rachaInfo.rachaActual} d`;
+  rachaBar.appendChild(pill);
+  for (const f of rachaInfo.diasFallados.slice(-3)) {
+    const fPill = document.createElement('span');
+    fPill.className = 'fallo-pill';
+    fPill.textContent = `Fallo ${f.slice(5)}`;
+    rachaBar.appendChild(fPill);
+  }
+
   // Hábitos (hechos al final)
   const habitosOrdenados = [...habitosHoy].sort((a, b) => (a.estadoHoy === 'hecho' ? 1 : 0) - (b.estadoHoy === 'hecho' ? 1 : 0));
   const listaHabitos = document.getElementById('lista-habitos');
@@ -564,7 +784,9 @@ function render() {
 
       const regla = document.createElement('div');
       regla.className = 'habito-regla';
-      regla.textContent = h.reglaSiEntonces;
+      regla.textContent = esDiaDificil
+        ? `TMV: ${h.versionMinima || h.accion}`
+        : h.reglaSiEntonces;
 
       textCol.append(title, regla);
 
@@ -586,7 +808,7 @@ function render() {
         drawer.className = 'row-drawer';
         const previo = document.createElement('div');
         previo.className = 'habito-previo';
-        previo.textContent = `Hábito previo: ${h.habitoPrevio}`;
+        previo.textContent = `Hábito previo: ${h.habitoPrevio} · TMV: ${h.versionMinima || h.accion}`;
         const actions = document.createElement('div');
         actions.className = 'actions';
         actions.append(
@@ -626,29 +848,62 @@ function render() {
     listaNoHacer.appendChild(card);
   }
 
-  renderSelectMetas();
+  // Estado del plan en badge
+  const planActivo = state.planesAnuales.find((p) => !p.deleted) || null;
+  const estPlan = estadoPlan({
+    planAnual: planActivo,
+    metas: state.metas,
+    cierresSemanales: state.cierresSemanales,
+  });
+  document.getElementById('plan-estado-badge').textContent = estPlan;
+
+  renderSelectMetasYPasos();
   renderMetas();
 }
 
-function renderSelectMetas() {
-  const select = document.getElementById('select-meta-tarea');
+function renderSelectMetasYPasos() {
+  const selectMeta = document.getElementById('select-meta-tarea');
+  const selectPaso = document.getElementById('select-paso-tarea');
   const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
   if (metasActivas.length === 0) {
-    select.classList.add('hidden');
-    select.innerHTML = '';
+    selectMeta.classList.add('hidden');
+    selectPaso.classList.add('hidden');
+    selectMeta.innerHTML = '';
+    selectPaso.innerHTML = '';
     return;
   }
-  const prev = select.value;
-  select.classList.remove('hidden');
-  select.innerHTML = '<option value="">Sin meta asociada</option>';
+  const prevMeta = selectMeta.value;
+  selectMeta.classList.remove('hidden');
+  selectMeta.innerHTML = '<option value="">Sin meta asociada</option>';
   for (const m of metasActivas) {
     const opt = document.createElement('option');
     opt.value = m.id;
-    opt.textContent = `Meta: ${m.titulo}`;
-    select.appendChild(opt);
+    opt.textContent = `T${m.trimestre || inferirTrimestre(m.fechaFin)} · ${m.titulo}`;
+    selectMeta.appendChild(opt);
   }
-  if (metasActivas.some((m) => m.id === prev)) select.value = prev;
+  if (metasActivas.some((m) => m.id === prevMeta)) selectMeta.value = prevMeta;
+
+  const pasosDisp = state.pasosRuta.filter(
+    (p) => !p.deleted && p.estado !== 'movido' && (!selectMeta.value || p.metaId === selectMeta.value)
+  );
+  if (pasosDisp.length === 0) {
+    selectPaso.classList.add('hidden');
+    selectPaso.innerHTML = '';
+  } else {
+    const prevPaso = selectPaso.value;
+    selectPaso.classList.remove('hidden');
+    selectPaso.innerHTML = '<option value="">Sin paso de ruta</option>';
+    for (const p of pasosDisp) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `S${p.semana} · ${p.titulo}`;
+      selectPaso.appendChild(opt);
+    }
+    if (pasosDisp.some((p) => p.id === prevPaso)) selectPaso.value = prevPaso;
+  }
 }
+
+document.getElementById('select-meta-tarea').addEventListener('change', renderSelectMetasYPasos);
 
 function fechaEn12Semanas() {
   return formatoFechaISO(new Date(Date.now() + 84 * 86_400_000));
@@ -666,7 +921,7 @@ function guardarMetaModificada(meta) {
 function renderMetas() {
   const activas = state.metas.filter((m) => !m.deleted && m.activa !== false);
   const archivadas = state.metas.filter((m) => !m.deleted && m.activa === false);
-  document.getElementById('contador-metas').textContent = `${activas.length}/${MAX_METAS_ACTIVAS}`;
+  document.getElementById('contador-metas').textContent = `${activas.length}/${MAX_METAS_ANUALES}`;
 
   const fechaFinInput = document.getElementById('meta-fecha-fin');
   if (!fechaFinInput.value) fechaFinInput.value = fechaEn12Semanas();
@@ -676,7 +931,7 @@ function renderMetas() {
   if (activas.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'muted';
-    empty.textContent = 'Sin metas activas. Toca + para crear una meta a 12 semanas.';
+    empty.textContent = 'Sin metas activas. Toca + Meta para crear una por trimestre.';
     lista.appendChild(empty);
   } else {
     for (const m of activas) {
@@ -684,7 +939,8 @@ function renderMetas() {
       card.className = 'row-card';
       const title = document.createElement('div');
       title.className = 'item-title';
-      title.textContent = m.titulo;
+      const tNum = m.trimestre || inferirTrimestre(m.fechaFin);
+      title.textContent = `T${tNum} · ${m.titulo}`;
 
       const semana = calcularSemanaActualMeta(m.fechaFin);
       const info = document.createElement('div');
@@ -702,6 +958,7 @@ function renderMetas() {
           document.getElementById('meta-metrica').value = m.metricaNombre;
           document.getElementById('meta-actual').value = String(m.valorActual);
           document.getElementById('meta-objetivo').value = String(m.valorObjetivo);
+          document.getElementById('meta-trimestre').value = String(tNum);
           document.getElementById('meta-fecha-fin').value = m.fechaFin;
           document.getElementById('titulo-form-meta').textContent = `Editando: ${m.titulo}`;
           document.getElementById('card-form-meta').classList.remove('hidden');
@@ -741,10 +998,11 @@ function renderMetas() {
 }
 
 function guardarTareasModificadas(modificadas) {
+  const hoy = fechaHoy();
   const ahora = Date.now();
   const conMeta = modificadas.map((t) => ({
     ...t,
-    fecha: t.fecha || fechaSeleccionada,
+    fecha: t.fecha || hoy,
     updatedAt: t.updatedAt || ahora,
     deleted: Boolean(t.deleted),
   }));
@@ -759,13 +1017,14 @@ function guardarTareasModificadas(modificadas) {
 
 function aplicarCambioTareas(resultado) {
   if (!resultado.ok) return;
+  const hoy = fechaHoy();
   const ahora = Date.now();
   const prevMap = new Map(state.tareas.map((t) => [t.id, t]));
   const cambiadas = [];
   for (const t of resultado.tareas) {
     const prev = prevMap.get(t.id);
     if (!prev || prev.estado !== t.estado || prev.esHighlight !== t.esHighlight || prev.titulo !== t.titulo) {
-      cambiadas.push({ ...t, fecha: t.fecha || fechaSeleccionada, updatedAt: ahora, deleted: false });
+      cambiadas.push({ ...t, fecha: t.fecha || hoy, updatedAt: ahora, deleted: false });
     }
   }
   if (cambiadas.length > 0) {
@@ -779,7 +1038,7 @@ function actualizarEstadoTarea(id, nuevoEstado) {
 }
 
 function actualizarEstadoHabito(id, nuevoEstado) {
-  const f = fechaSeleccionada;
+  const f = fechaHoy();
   const ahora = Date.now();
   const existente = state.registrosHabitos.find((r) => r.habitoId === id && r.fecha === f);
   const reg = {
@@ -810,8 +1069,9 @@ formTarea.addEventListener('submit', (e) => {
 
   const titulo = inputTarea.value;
   const metaId = document.getElementById('select-meta-tarea').value || null;
+  const pasoId = document.getElementById('select-paso-tarea').value || null;
   const esPrimera = obtenerTareasActivas(obtenerTareasDelDia()).length === 0;
-  const r = agregarTareaDiaria(obtenerTareasDelDia(), { titulo, metaId, esHighlight: esPrimera });
+  const r = agregarTareaDiaria(obtenerTareasDelDia(), { titulo, metaId, pasoId, esHighlight: esPrimera });
   if (!r.ok) {
     tareaMsg.textContent = r.error;
     if (r.codigo === 'LIMITE_TAREAS') {
@@ -828,7 +1088,13 @@ formTarea.addEventListener('submit', (e) => {
 btnForzarNoHacer.addEventListener('click', () => {
   if (!tareaPendienteNoHacer.trim()) return;
   const metaId = document.getElementById('select-meta-tarea').value || null;
-  const r = agregarTareaDiaria(obtenerTareasDelDia(), { titulo: tareaPendienteNoHacer, forzarNoHacer: true, metaId });
+  const pasoId = document.getElementById('select-paso-tarea').value || null;
+  const r = agregarTareaDiaria(obtenerTareasDelDia(), {
+    titulo: tareaPendienteNoHacer,
+    forzarNoHacer: true,
+    metaId,
+    pasoId,
+  });
   if (r.ok) {
     inputTarea.value = '';
     tareaPendienteNoHacer = '';
@@ -851,6 +1117,7 @@ formHabito.addEventListener('submit', (e) => {
     habitoPrevio: document.getElementById('hab-previo').value,
     disparadorRutina: document.getElementById('hab-disparador').value,
     accion: document.getElementById('hab-accion').value,
+    versionMinima: document.getElementById('hab-tmv').value,
   });
   if (!r.ok) {
     habitoMsg.textContent = r.error;
@@ -867,7 +1134,7 @@ formHabito.addEventListener('submit', (e) => {
   sincronizar();
 });
 
-// Alta / edición de Meta 12S
+// Alta / edición de Meta Trimestral
 const formMeta = document.getElementById('form-meta');
 const metaMsg = document.getElementById('meta-msg');
 
@@ -876,9 +1143,16 @@ function limpiarFormMeta() {
   metaMsg.textContent = '';
   document.getElementById('meta-id').value = '';
   document.getElementById('meta-actual').value = '0';
+  document.getElementById('meta-trimestre').value = String(inferirTrimestre(fechaHoy()));
   document.getElementById('meta-fecha-fin').value = fechaEn12Semanas();
-  document.getElementById('titulo-form-meta').textContent = 'Nueva meta a 12 semanas';
+  document.getElementById('titulo-form-meta').textContent = 'Nueva meta trimestral';
 }
+
+document.getElementById('btn-nueva-meta').addEventListener('click', () => {
+  limpiarFormMeta();
+  document.getElementById('card-form-meta').classList.remove('hidden');
+  document.getElementById('meta-titulo').focus();
+});
 
 document.getElementById('btn-cancelar-meta').addEventListener('click', () => {
   limpiarFormMeta();
@@ -895,6 +1169,7 @@ formMeta.addEventListener('submit', (e) => {
     metricaNombre: document.getElementById('meta-metrica').value,
     valorActual: document.getElementById('meta-actual').value,
     valorObjetivo: document.getElementById('meta-objetivo').value,
+    trimestre: document.getElementById('meta-trimestre').value,
     fechaFin: document.getElementById('meta-fecha-fin').value,
     activa: true,
   });

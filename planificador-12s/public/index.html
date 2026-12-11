@@ -16,7 +16,13 @@
       <h1 id="titulo-vista">Hoy</h1>
       <div id="fecha-hoy" class="muted"></div>
     </div>
-    <span id="badge-offline" class="badge-offline hidden">Sin conexión</span>
+    <div class="topbar-right">
+      <span id="badge-offline" class="badge-offline hidden">Sin conexión</span>
+      <button id="tab-ajustes" class="icon-btn" type="button" aria-label="Ajustes">
+        <span id="ico-ajustes"></span>
+        <span id="ajustes-dot" class="nav-dot hidden" aria-label="Falta token"></span>
+      </button>
+    </div>
   </header>
 
   <main>
@@ -25,8 +31,39 @@
       <button id="btn-reintentar-sync" class="btn-sm" type="button">Reintentar</button>
     </div>
 
+    <article id="inline-inbox" class="card hidden" aria-label="Capturar en Inbox">
+      <div class="section-head">
+        <h2 class="section-label">Inbox (captura rápida)</h2>
+        <button id="btn-cerrar-inbox" class="btn-sm" type="button">Cerrar</button>
+      </div>
+      <form id="form-inbox" class="row-form">
+        <input id="input-inbox" type="text" aria-label="Idea o pendiente para Inbox" placeholder="Anota pendiente para procesar el domingo..." maxlength="160" />
+        <button class="primary" type="submit">Guardar</button>
+      </form>
+      <div id="inbox-msg" class="msg"></div>
+    </article>
+
+    <section id="vista-plan" class="hidden" aria-label="Plan">
+      <article class="card">
+        <div class="section-head">
+          <h2>Plan</h2>
+          <span id="plan-estado-badge" class="muted"></span>
+        </div>
+        <p class="muted">Asistente de armado, agenda del domingo y resumen del plan (Fase 3).</p>
+      </article>
+    </section>
+
     <section id="vista-hoy" aria-label="Vista Hoy">
-      <nav id="week-strip" class="week-strip" aria-label="Días de la semana"></nav>
+      <article id="hoy-propuesta" class="card hidden" aria-label="Propuesta adaptativa">
+        <div class="section-head">
+          <h2 id="propuesta-titulo" class="section-label">Sugerencia</h2>
+        </div>
+        <div id="propuesta-desc" class="muted" style="margin-bottom:8px;"></div>
+        <div class="actions">
+          <button id="btn-aceptar-propuesta" class="primary" type="button">Aceptar</button>
+          <button id="btn-descartar-propuesta" class="secondary" type="button">Descartar</button>
+        </div>
+      </article>
 
       <article class="progress-block" aria-label="Progreso del día">
         <div class="ring-wrap">
@@ -40,12 +77,26 @@
           <div id="prog-principal" class="item-title">sin datos</div>
           <div id="prog-desglose" class="muted"></div>
         </div>
+        <button id="btn-dia-dificil" class="btn-tmv" type="button" aria-pressed="false">
+          <span id="ico-shield"></span>
+          <span>Día difícil</span>
+        </button>
       </article>
+
+      <section class="section-block" aria-label="Camino actual">
+        <div class="section-head">
+          <h2 class="section-label">Camino</h2>
+        </div>
+        <article id="hoy-camino" class="row-card"></article>
+      </section>
 
       <section class="section-block" aria-label="Tareas">
         <div class="section-head">
           <h2 class="section-label">Tareas</h2>
-          <span id="contador-tareas" class="muted">0/3</span>
+          <div class="actions" style="align-items:center;">
+            <span id="contador-tareas" class="muted">0/3</span>
+            <button id="btn-abrir-tarea" class="btn-sm" type="button">+ Tarea</button>
+          </div>
         </div>
 
         <div id="inline-nueva-tarea" class="row-card hidden" style="margin-bottom:8px;">
@@ -55,6 +106,7 @@
               <button class="primary" type="submit">Agregar</button>
             </div>
             <select id="select-meta-tarea" class="hidden" aria-label="Meta asociada"></select>
+            <select id="select-paso-tarea" class="hidden" aria-label="Paso de ruta asociado"></select>
             <div class="actions">
               <button id="btn-cerrar-inline-tarea" class="btn-sm" type="button">Cerrar</button>
             </div>
@@ -73,6 +125,7 @@
           <h2 class="section-label">Hábitos</h2>
           <span class="muted">No cuentan en las 3 tareas</span>
         </div>
+        <div id="racha-resumen" class="racha-bar"></div>
         <div id="lista-habitos" class="cards-stack"></div>
 
         <details id="details-habito" class="collapsible" style="margin-top:8px;">
@@ -83,6 +136,7 @@
               <input id="hab-previo" type="text" aria-label="Hábito previo" placeholder="Hábito previo (ej. Dejar botella preparada)" />
               <input id="hab-disparador" type="text" aria-label="Rutina disparadora" placeholder="Si [rutina existente] (ej. termino de desayunar)" />
               <input id="hab-accion" type="text" aria-label="Acción del hábito" placeholder="entonces [acción] (ej. tomo un vaso de agua)" />
+              <input id="hab-tmv" type="text" aria-label="Versión mínima TMV" placeholder="Versión mínima (TMV, ej. 1 sorbo de agua)" />
               <button class="primary" type="submit">Guardar hábito</button>
             </form>
             <div id="habito-msg" class="msg"></div>
@@ -98,25 +152,42 @@
       </section>
     </section>
 
-    <section id="vista-metas" class="hidden" aria-label="Metas a 12 semanas">
+    <section id="vista-semana" class="hidden" aria-label="Semana">
+      <article class="card">
+        <h2>Semana</h2>
+        <p class="muted">Franja lun–dom con estado por día y objetivos semanales (Fase 4).</p>
+      </article>
+    </section>
+
+    <section id="vista-trimestre" class="hidden" aria-label="Trimestre y metas">
       <div class="section-block">
         <div class="section-head">
-          <h2 class="section-label">Metas a 12 semanas</h2>
-          <span id="contador-metas" class="muted">0/3</span>
+          <h2 class="section-label">Metas trimestrales</h2>
+          <div class="actions" style="align-items:center;">
+            <span id="contador-metas" class="muted">0/4</span>
+            <button id="btn-nueva-meta" class="btn-sm" type="button">+ Meta</button>
+          </div>
         </div>
         <div id="lista-metas" class="cards-stack"></div>
       </div>
 
       <article id="card-form-meta" class="card hidden">
-        <h2 id="titulo-form-meta" style="margin-bottom:8px;">Nueva meta a 12 semanas</h2>
+        <h2 id="titulo-form-meta" style="margin-bottom:8px;">Nueva meta trimestral</h2>
         <form id="form-meta" class="stack" style="margin-top:0;">
           <input id="meta-id" type="hidden" />
-          <input id="meta-titulo" type="text" aria-label="Título de la meta" placeholder="Título (ej. Aprobar 3 finales)" />
+          <input id="meta-titulo" type="text" aria-label="Título de la meta" placeholder="Título SMART (ej. Aprobar 3 finales)" />
           <input id="meta-metrica" type="text" aria-label="Métrica obligatoria" placeholder="Métrica obligatoria (ej. finales aprobados)" />
           <div class="row-form" style="margin-top:0;">
             <input id="meta-actual" type="number" step="any" min="0" value="0" aria-label="Valor actual" placeholder="Actual" />
             <input id="meta-objetivo" type="number" step="any" min="0.01" aria-label="Valor objetivo" placeholder="Objetivo (ej. 3)" />
           </div>
+          <label for="meta-trimestre" class="muted">Trimestre (1–4):</label>
+          <select id="meta-trimestre" aria-label="Trimestre">
+            <option value="1">Trimestre 1</option>
+            <option value="2">Trimestre 2</option>
+            <option value="3">Trimestre 3</option>
+            <option value="4">Trimestre 4</option>
+          </select>
           <label for="meta-fecha-fin" class="muted">Fecha fin (12 semanas):</label>
           <input id="meta-fecha-fin" type="date" />
           <div class="row-form" style="margin-top:0;">
@@ -131,6 +202,13 @@
         <summary id="summary-metas-archivadas">Metas archivadas (0)</summary>
         <div id="lista-metas-archivadas" class="cards-stack" style="margin-top:8px;"></div>
       </details>
+    </section>
+
+    <section id="vista-anio" class="hidden" aria-label="Año">
+      <article class="card">
+        <h2>Año</h2>
+        <p class="muted">Resumen de las 4 metas anuales por trimestre (Fase 6).</p>
+      </article>
     </section>
 
     <section id="vista-ajustes" class="hidden" aria-label="Ajustes y notificaciones">
@@ -172,21 +250,29 @@
     <button id="btn-deshacer" class="btn-sm" type="button">Deshacer</button>
   </div>
 
-  <button id="btn-fab" class="fab-add" type="button" aria-label="Agregar tarea de hoy"></button>
+  <button id="btn-fab" class="fab-add" type="button" aria-label="Capturar en Inbox"></button>
 
   <div class="bottom-dock">
     <nav class="nav-fixed" aria-label="Navegación principal">
+      <button id="tab-plan" class="nav-btn" type="button">
+        <span id="ico-plan"></span>
+        <span>Plan</span>
+      </button>
       <button id="tab-hoy" class="nav-btn active" type="button">
         <span id="ico-hoy"></span>
         <span>Hoy</span>
       </button>
-      <button id="tab-metas" class="nav-btn" type="button">
-        <span id="ico-metas"></span>
-        <span>Metas</span>
+      <button id="tab-semana" class="nav-btn" type="button">
+        <span id="ico-semana"></span>
+        <span>Semana</span>
       </button>
-      <button id="tab-ajustes" class="nav-btn" type="button">
-        <span id="ico-ajustes"></span>
-        <span>Ajustes<span id="ajustes-dot" class="nav-dot hidden" aria-label="Falta token"></span></span>
+      <button id="tab-trimestre" class="nav-btn" type="button">
+        <span id="ico-trimestre"></span>
+        <span>Trimestre</span>
+      </button>
+      <button id="tab-anio" class="nav-btn" type="button">
+        <span id="ico-anio"></span>
+        <span>Año</span>
       </button>
     </nav>
   </div>

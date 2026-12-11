@@ -31,7 +31,19 @@ function cargarOCrearVapid() {
 
 function leerDB(dbPath = DB_PATH) {
   if (!fs.existsSync(dbPath)) {
-    return { suscripciones: [], tareas: [], habitos: [], registrosHabitos: [], metas: [] };
+    return {
+      suscripciones: [],
+      tareas: [],
+      habitos: [],
+      registrosHabitos: [],
+      metas: [],
+      planesAnuales: [],
+      pasosRuta: [],
+      registrosDias: [],
+      inbox: [],
+      cierresSemanales: [],
+      historialAjustes: [],
+    };
   }
   const data = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
   return {
@@ -40,6 +52,12 @@ function leerDB(dbPath = DB_PATH) {
     habitos: data.habitos || [],
     registrosHabitos: data.registrosHabitos || [],
     metas: data.metas || [],
+    planesAnuales: data.planesAnuales || [],
+    pasosRuta: data.pasosRuta || [],
+    registrosDias: data.registrosDias || [],
+    inbox: data.inbox || [],
+    cierresSemanales: data.cierresSemanales || [],
+    historialAjustes: data.historialAjustes || [],
   };
 }
 
@@ -98,6 +116,12 @@ export function createApp({
       habitos: filtrar(db.habitos),
       registrosHabitos: filtrar(db.registrosHabitos),
       metas: filtrar(db.metas),
+      planesAnuales: filtrar(db.planesAnuales),
+      pasosRuta: filtrar(db.pasosRuta),
+      registrosDias: filtrar(db.registrosDias),
+      inbox: filtrar(db.inbox),
+      cierresSemanales: filtrar(db.cierresSemanales),
+      historialAjustes: filtrar(db.historialAjustes),
     });
   });
 
@@ -115,6 +139,12 @@ export function createApp({
       habitos: resultado.db.habitos,
       registrosHabitos: resultado.db.registrosHabitos,
       metas: resultado.db.metas,
+      planesAnuales: resultado.db.planesAnuales,
+      pasosRuta: resultado.db.pasosRuta,
+      registrosDias: resultado.db.registrosDias,
+      inbox: resultado.db.inbox,
+      cierresSemanales: resultado.db.cierresSemanales,
+      historialAjustes: resultado.db.historialAjustes,
     });
   });
 

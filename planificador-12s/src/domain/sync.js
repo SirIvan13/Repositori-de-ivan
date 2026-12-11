@@ -1,11 +1,15 @@
 import {
-  MAX_METAS_ACTIVAS,
+  MAX_ACCIONES_SEMANALES_META,
+  MAX_METAS_ANUALES,
+  MAX_METAS_POR_TRIMESTRE,
   MAX_TAREAS_DIARIAS,
   calcularCumplimiento,
   crearHabito,
   formatearPayloadNotificacionDiaria,
+  inferirTrimestre,
   obtenerTareasActivas,
   validarMeta12S,
+  validarPasoRuta,
 } from './reglas.js';
 
 export function fechaEnTimezone(timezone = 'America/Argentina/Buenos_Aires', ahora = new Date()) {
@@ -15,6 +19,12 @@ export function fechaEnTimezone(timezone = 'America/Argentina/Buenos_Aires', aho
     month: '2-digit',
     day: '2-digit',
   }).format(ahora);
+}
+
+export function diaSemanaEnTimezone(timezone = 'America/Argentina/Buenos_Aires', ahora = new Date()) {
+  const short = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(ahora);
+  const mapa = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return mapa[short] ?? null;
 }
 
 /**
@@ -40,6 +50,12 @@ export function aplicarSyncYValidar(db, cambios = {}) {
   const habitos = mergeLWW(db.habitos || [], cambios.habitos || []);
   const registrosHabitos = mergeLWW(db.registrosHabitos || [], cambios.registrosHabitos || []);
   const metas = mergeLWW(db.metas || [], cambios.metas || []);
+  const planesAnuales = mergeLWW(db.planesAnuales || [], cambios.planesAnuales || []);
+  const pasosRuta = mergeLWW(db.pasosRuta || [], cambios.pasosRuta || []);
+  const registrosDias = mergeLWW(db.registrosDias || [], cambios.registrosDias || []);
+  const inbox = mergeLWW(db.inbox || [], cambios.inbox || []);
+  const cierresSemanales = mergeLWW(db.cierresSemanales || [], cambios.cierresSemanales || []);
+  const historialAjustes = mergeLWW(db.historialAjustes || [], cambios.historialAjustes || []);
 
   // Agrupar tareas no borradas por fecha para validar RN001 y RN002
   const porFecha = new Map();
@@ -78,20 +94,84 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     }
   }
 
-  // Validar RN003 en metas no borradas
+  // Validar RN003 (V3) en metas no borradas: máx. 1 activa por trimestre y 4 al año
   const metasActivas = metas.filter((m) => !m.deleted && m.activa !== false);
-  if (metasActivas.length > MAX_METAS_ACTIVAS) {
+  if (metasActivas.length > MAX_METAS_ANUALES) {
     return {
       ok: false,
       codigo: 'LIMITE_METAS',
-      error: `RN003: Máximo ${MAX_METAS_ACTIVAS} metas activas.`,
+      error: `RN003: Máximo ${MAX_METAS_ANUALES} metas activas por año.`,
     };
+  }
+  const porTrimestre = new Map();
+  for (const m of metasActivas) {
+    const t = m.trimestre || inferirTrimestre(m.fechaFin);
+    porTrimestre.set(t, (porTrimestre.get(t) || 0) + 1);
+    if (porTrimestre.get(t) > MAX_METAS_POR_TRIMESTRE) {
+      return {
+        ok: false,
+        codigo: 'LIMITE_METAS',
+        error: `RN003: Máximo ${MAX_METAS_POR_TRIMESTRE} meta activa en el trimestre ${t}.`,
+      };
+    }
   }
   for (const m of metas) {
     if (m.deleted) continue;
     const check = validarMeta12S([], { ...m, activa: false });
     if (!check.ok) {
       return { ok: false, codigo: check.codigo, error: check.error };
+    }
+  }
+
+  // Validar pasosRuta (campos y RN003: máx. 3 acciones activas por meta y semana)
+  const pasosPorMetaSemana = new Map();
+  for (const p of pasosRuta) {
+    if (p.deleted) continue;
+    const check = validarPasoRuta([], { ...p, estado: 'movido' });
+    if (!check.ok) {
+      return { ok: false, codigo: check.codigo, error: check.error };
+    }
+    if (p.estado !== 'movido') {
+      const clave = `${p.metaId}:${p.semana}`;
+      const cant = (pasosPorMetaSemana.get(clave) || 0) + 1;
+      pasosPorMetaSemana.set(clave, cant);
+      if (cant > MAX_ACCIONES_SEMANALES_META) {
+        return {
+          ok: false,
+          codigo: 'LIMITE_ACCIONES_SEMANA',
+          error: `RN003: Máximo ${MAX_ACCIONES_SEMANALES_META} acciones semanales activas por meta (semana ${p.semana}).`,
+        };
+      }
+    }
+  }
+
+  // Validar planesAnuales, registrosDias e inbox no borrados
+  for (const pa of planesAnuales) {
+    if (pa.deleted) continue;
+    if (!Number.isFinite(Number(pa.anio))) {
+      return { ok: false, codigo: 'PLAN_INVALIDO', error: 'PlanAnual requiere anio numérico.' };
+    }
+    if (pa.evaluacionAreas && typeof pa.evaluacionAreas === 'object') {
+      for (const val of Object.values(pa.evaluacionAreas)) {
+        const n = Number(val);
+        if (!Number.isFinite(n) || n < 1 || n > 10) {
+          return { ok: false, codigo: 'PLAN_INVALIDO', error: 'evaluacionAreas debe estar entre 1 y 10.' };
+        }
+      }
+    }
+  }
+
+  for (const rd of registrosDias) {
+    if (rd.deleted) continue;
+    if (!rd.fecha || !['cumplido', 'tmv', 'fallado', 'descanso', 'pendiente'].includes(rd.estado)) {
+      return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'RegistroDia inválido.' };
+    }
+  }
+
+  for (const item of inbox) {
+    if (item.deleted) continue;
+    if (!String(item.texto || '').trim()) {
+      return { ok: false, codigo: 'INBOX_INVALIDO', error: 'ItemInbox requiere texto no vacío.' };
     }
   }
 
@@ -103,6 +183,12 @@ export function aplicarSyncYValidar(db, cambios = {}) {
       habitos,
       registrosHabitos,
       metas,
+      planesAnuales,
+      pasosRuta,
+      registrosDias,
+      inbox,
+      cierresSemanales,
+      historialAjustes,
     },
   };
 }
@@ -139,5 +225,6 @@ export function construirPayloadHoyDesdeEstado(db, timezone = 'America/Argentina
     cantidadTareas: activas.length,
     cantidadHabitos: habitosConEstado.length,
     cumplimiento,
+    diaSemana: diaSemanaEnTimezone(timezone, ahora),
   });
 }

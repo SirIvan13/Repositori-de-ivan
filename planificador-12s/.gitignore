@@ -1,0 +1,4 @@
+node_modules/
+# Datos locales y secretos (claves VAPID, estado, suscripciones push)
+data/
+.env

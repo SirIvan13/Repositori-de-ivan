@@ -2,7 +2,7 @@
 
 **Proyecto:** Sistema Personal de Planeación Semanal y Trimestral *(Planificador 12S)*  
 **Base metodológica:** Plantilla SRS (FITI / Hadad) + Criterio de priorización: *solo entra al MVP lo indispensable que la app puede recordar, automatizar o ayudar a ejecutar*.  
-**Fecha:** 2026-12-10 (v2.0)  
+**Fecha:** 2026-12-11 (v3.0)  
 
 ---
 
@@ -36,11 +36,11 @@
 | ID | Requisito Funcional (MVP) | Origen / Fusión |
 | :--- | :--- | :--- |
 | **RF-01** | **Inbox (Captura rápida):** Permitir anotar pendientes sueltos en segundos para procesarlos durante la planificación o el cierre semanal. | *GTD* (Allen) |
-| **RF-02** | **Metas a 12 semanas con métrica obligatoria:** Crear de 1 a 3 metas trimestrales, exigiendo una métrica medible obligatoria por cada meta y sus acciones semanales. | Fusión `06 + 07` (*12 Week Year* + *OKRs* / *Locke & Latham*) |
-| **RF-03** | **Tareas del día (máx. 3) + Highlight + "No hacer":** Permitir definir hasta **3 tareas diarias** (siendo una de ellas el **Highlight** principal) y mover el resto a una lista explícita de descartadas/pospuestas. *(Los hábitos diarios no consumen estos 3 cupos).* | Fusión `03 + 08` (*Essentialism* + *The ONE Thing* + *Make Time*) |
-| **RF-04** | **Hábitos con hábito previo + Si–Entonces + check rápido:** Modelar hábitos diarios mediante un hábito previo/preparación de entorno (ej. *dejar botella preparada*, *acostarse temprano*) y una regla unificada *"Si [disparador], entonces [acción]"*, con marcado rápido de **hecho / no hecho**. | Fusión `09 + 11` (*Atomic/Tiny Habits* + *Gollwitzer*) |
-| **RF-05** | **Cierre semanal con puntaje:** Calcular el cumplimiento semanal (`acciones hechas ÷ acciones planificadas`, contando lo no marcado al cierre como no hecho) y registrar brevemente el obstáculo principal. | `RF-10` (*12 Week Year* + *Mindset* + *Grit*) |
-| **RF-06** | **Notificación diaria Web Push desde servidor:** Disparar desde backend una notificación diaria a hora configurable hacia el celular con texto corto: el *Highlight*, cantidad de tareas y hábitos de hoy, y el progreso actual *(sin incluir la regla Si–Entonces, que se muestra completa en la vista Hoy)*. | `RF-15` (solo MVP, con backend Web Push) |
+| **RF-02** | **Metas trimestrales, ruta y acciones semanales (`RN003`):** Plan anual encadenado a **1 meta trimestral activa por trimestre** (hasta 4 al año), con métrica obligatoria, ruta progresiva de pasos (`PasoRuta`, máx. 3 acciones semanales por meta) y seguimiento encadenado Año → Trimestre → Semana → Día. | Fusión `06 + 07` + V3 |
+| **RF-03** | **Tareas del día (máx. 3) + Highlight + "No hacer":** Permitir definir hasta **3 tareas diarias** (siendo una de ellas el **Highlight** principal), vincularlas opcionalmente a `metaId` y `pasoId`, y mover el resto a `"No hacer"`. *(Los hábitos diarios no consumen estos 3 cupos).* | Fusión `03 + 08` (*Essentialism* + *The ONE Thing* + *Make Time*) |
+| **RF-04** | **Hábitos con hábito previo + Si–Entonces + TMV + racha flexible (`RN006`):** Modelar hábitos diarios con hábito previo, regla *"Si [disparador], entonces [acción]"*, `versionMinima` (TMV), modo **Día Difícil** y **racha flexible** (1 día de gracia por semana; muestra días fallados sin culpa ni reproche). | Fusión `09 + 11` + V3 |
+| **RF-05** | **Cierre semanal con puntaje y agenda del domingo:** Calcular cumplimiento semanal (`acciones hechas ÷ acciones planificadas`), registrar obstáculo principal y ejecutar el ritual de 5 pasos del domingo (incluyendo propuestas del motor adaptativo). | `RF-10` + V3 |
+| **RF-06** | **Notificación diaria Web Push desde servidor (`RN007`):** Disparar como máx. 1 notificación diaria a hora configurable con texto corto (Highlight, tareas/hábitos, progreso). Miércoles incluye *"Checkpoint de mitad de semana"* y domingo *"Es hora de planificar la semana"*. | `RF-15` + V3 |
 | **RF-07** | **Sincronización celular–PC:** Persistir metas, Inbox, tareas, hábitos y check-ins en el backend para que cualquier cambio en PC o celular se refleje en ambos dispositivos. | Nuevo requisito explícito |
 
 ### 3.2. Requerimientos Postergados a v2 (y Eliminados)
@@ -49,7 +49,7 @@
 | :--- | :--- | :--- | :--- |
 | **v2** | `02` | Bloques *Deep Work* y conteo de horas | Exige registrar tiempos dedicados. |
 | **v2** | `05 + 13` | Tope de horas y margen anti-falacia | Piden estimar cada tarea y medir tiempo real; el límite de 3 tareas diarias ya frena la sobrecarga en MVP. |
-| **v2** | `09 (racha)` | Racha flexible de hábitos (~66 días) | No es indispensable para el uso diario del MVP. |
+| **v2 (en v3)** | `09 (racha)` | Racha flexible (`RN006`: 1 día de gracia por semana) | Incorporada en V3 con tono neutro y sin culpa. |
 | **v2** | `12, 14, 17` | WOOP/pre-mortem, propósito intrínseco, retroalimentación/orden automático | Mejoran la experiencia, pero no hacen falta para arrancar. |
 | **v2 (en revisión)** | `04` | Roles e importancia/urgencia (Covey) | Candidato a eliminarse si agrega fricción innecesaria. |
 | **Eliminado** | `16` | Recordatorios de descansos / micro-pausas | Suma notificaciones y no aporta a planificar; el celular ya lo resuelve. |
@@ -80,3 +80,4 @@
 | 2026-12-06 | 1.0 | Extracción inicial de 17 RF desde la bibliografía. | Iván + Antigravity |
 | 2026-12-10 | 2.0 | Depuración del MVP a 7 RF (fusiones, paso a v2, eliminación de RF-16, sync + Web Push backend explícitos, orden de construcción). | Iván + Antigravity |
 | 2026-12-10 | 2.1 | Agregado RNF-05 (seguridad con SYNC_TOKEN en `/api/*` y `/api/push/*`). | Iván + Antigravity |
+| 2026-12-11 | 3.0 | Actualización V3: RN003 (1 meta/trimestre, máx. 3 acciones semanales), RN006 (racha flexible + TMV), RN007 (miércoles/domingo) y navegación de 5 pestañas. | Iván + Antigravity |
