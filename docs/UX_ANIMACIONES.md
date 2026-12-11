@@ -1,6 +1,36 @@
-# UX y Animaciones — Planificador 12S (v2.0 — Acordada con el usuario)
+# UX y Animaciones — Planificador 12S (v3.0 — Referencia visual Hoy + Onboarding tipo Gofit)
 
-> **Prioridad:** este documento **reemplaza** las reglas previas de estilo y animación de `ESPECIFICACION_V3.md` y la v1 de este archivo. Mantiene: una columna en móvil, toques ≥ 44px, contraste ≥ 4.5:1, claro/oscuro, `prefers-reduced-motion`.
+> **Prioridad:** este documento **reemplaza** cualquier regla visual previa. Toda la lógica y los 36 tests existentes se mantienen intactos; esta especificación define el rediseño visual exacto de **Hoy** y **Plan (asistente)**.
+
+## 0.A Referencia visual exacta — Pantalla `Hoy` (Inicio)
+
+Diseño **dark-first** (y su equivalente claro limpio), inspirado en apps de fitness/hábitos modernas:
+- **Paleta oscura principal:** fondo `#121318`, tarjetas `#1C1E26`, bordes sutiles `#2A2D38`, texto `#F4F5F7`, secundario `#8E93A4`, acento principal vibrante (violeta/índigo `#6C5CE7` o azul `#3B82F6`) + colores propios de cada meta (naranja `#F97316`, rosa/coral `#F43F5E`, verde `#10B981`, azul `#3B82F6`).
+- **Estructura vertical de `Hoy` (en este orden exacto):**
+  1. **Franja semanal superior conectada (7 días):** fila `L M X J V S D` con número del día (ej. `9, 10, 11, 12, 13, 14, 15`), **puntitos debajo de cada día** (uno por cada objetivo/meta cumplida ese día) y el **día seleccionado resaltado con una pestaña/píldora vertical suave** que destaca el día activo. Al lado arriba: título discreto + íconos `?` y `⚙`.
+  2. **Bloque Hero (Anillo grande + 3 métricas al costado):**
+     - A la izquierda/centro: **anillo SVG grande (148–160px, trazo grueso 14px)** segmentado por color de meta (sin mezclar colores), con el porcentaje gigante en el centro (`82%`) y una etiqueta corta en mayúsculas debajo (`CONSTANCIA` o `HOY`).
+     - A la derecha del anillo: **3 indicadores compactos apilados** con ícono pequeño + etiqueta + valor (ej.: `Meta` `1/5 CV`, `Roca` `0/1`, `Racha` `+1 d`).
+  3. **Tarjeta Heatmap de constancia (estilo GitHub / actividad):** tarjeta oscura redondeada (`border-radius: 20px`) con matriz de **7 filas (L–D) × ~14–16 semanas** de cuadraditos redondeados (`border-radius: 4px`) cuya luminosidad/intensidad crece según el cumplimiento diario (usando el color de la meta activa o los 3 colores diarios con brillo proporcional), y rango de fechas discreto abajo con flechas `< >`.
+  4. **Lista limpia agrupada por momento del día** (`Mañana · Roca`, `Tarde`, `En cualquier momento · Hábitos`):
+     - Encabezado de grupo centrado o minimalista en gris suave (`12px`).
+     - Cada ítem es una **tarjeta horizontal limpia** (`#1C1E26`, `border-radius: 16px`, padding `14px 16px`):
+       - **Izquierda:** ícono SVG colorido de la meta/hábito (sin recuadro pesado).
+       - **Centro:** título claro (`15px` semibold) + subtítulo breve (ej. `★ Roca · 25 min`, `1/66d`, o `+1 CV`).
+       - **Derecha:** **botón cuadrado redondeado (`40×40px`, `border-radius: 12px`)** con `✓` para marcar hecho en 1 toque (relleno con color acento al completar, borde/fondo sutil si está pendiente). En la Roca, un chip discreto `▶ 25m` para lanzar el bloque de foco irrepetible.
+  5. **Barra inferior limpia sin solapamientos:** las 5 pestañas (`Plan | Hoy | Semana | Trimestre | Año`) con `z-index` alto (`>= 100`) para que **nada** (especialmente los nodos de Trimestre) pase por encima. El botón `+` de Inbox pasa al encabezado (junto a `?` y `⚙`) o como botón integrado que **nunca tape tarjetas ni botones**.
+
+## 0.B Referencia visual exacta — Asistente `Plan` (estilo onboarding Gofit)
+
+- **Pantalla completa sin caja contenedora:** NO encerrar el asistente dentro de una `.card` con borde gris. El contenido respira directo sobre el fondo oscuro `#121318` con layout `min-height: calc(100dvh - 88px); display: flex; flex-direction: column;`.
+- **Zona superior:** barra de progreso fina arriba (segmentada o continua) + botón discreto `Salir` arriba a la derecha.
+- **Zona central (centrada verticalmente, generoso espacio en blanco):**
+  - **Título grande y centrado** (`24–28px`, peso 800) + **subtítulo breve centrado** de 1 línea en gris suave (`14px`).
+  - **Controles táctiles modernos (nada de formularios viejos):**
+    - Para elegir opciones (misión, metas, identidad, WOOP, nivel): **tarjetas full-width apiladas** (`#1C1E26`, `border-radius: 16px`, altura `>= 56px`) con indicador circular a la derecha; al seleccionarse, **se rellenan con el color acento vibrante** (o borde luminoso + check).
+    - Para elegir números (cantidad semanal, evaluación de áreas 1–10, incremento): **selector tipo rueda/carrusel horizontal o vertical** (números vecinos atenuados `5  8  [10]  12  15` con el valor central gigante en color acento y flecha/indicador debajo, arrastrable o tocable) en lugar de cajas `- / +` cuadradas o sliders nativos.
+    - En el paso de bienvenida/Paso 1: enlace discreto `"Probar con datos de ejemplo"` debajo de las opciones, sin parecer otro botón de formulario.
+- **Zona inferior fija (pie de pantalla):** dos botones **píldora (`border-radius: 999px`, altura `52px`)** en fila 50/50: `Atrás` (fondo `#262936`) y `Continuar` (fondo acento vibrante `#6C5CE7` o color principal), o `Continuar` full-width en el paso 1.
 
 ## 0. Dirección de arte y reglas innegociables
 
