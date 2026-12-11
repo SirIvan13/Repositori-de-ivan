@@ -4,27 +4,34 @@
 
 ---
 
-## 1. Pantalla `Hoy` (Inicio — 1 acción dominante, 0 ruido)
+## 1. Pantalla `Hoy` (Inicio — 70% Apple Fitness / 30% Samsung Health)
 
-**Paleta oscura limpia (alto contraste ≥ 7:1 para títulos, ≥ 4.5:1 para secundarios):**
-- Fondo `#121318`, tarjetas `#1C1E26`, bordes sutiles `#2A2D38`, texto principal `#F4F5F7`, texto secundario `#A8AEBF` (**prohibido** texto azul oscuro sobre gris oscuro).
-- Colores vivos **solo** para: botón principal único, estado completado, racha (naranja `#FF9600`) y colores de cada meta.
+**Paleta OLED de alto contraste (70% Apple Fitness + 30% Samsung Health):**
+- Fondo principal **negro OLED `#000000`**, tarjetas/widgets **`#1C1C1E`** (`border-radius: 20px`, sin bordes gruesos, solo `1px solid rgba(255,255,255,0.06)` para máximo contraste entre widgets y fondo).
+- Texto principal `#FFFFFF` (tipografía más fina y proporcionada: títulos `20–22px` semibold, subtítulos `12–13px` en `#9A9AA2`). **Prohibido** texto azul oscuro sobre gris oscuro y mayúsculas gritonas en botones.
+- Colores vivos estilo Apple Fitness / Samsung Health **solo** en los anillos, los 3 indicadores y los estados activos (verde lima `#92E82A` / `#22C55E`, cian/azul `#00D4FF` / `#3B82F6`, coral/naranja `#FF375F` / `#FF9500`, más el color propio de cada meta).
+- **Íconos SVG vectoriales limpios** (en circulitos con fondo de color tenue al 15%), reemplazando emojis toscos del sistema (`🔥`, `🎯`, `💼`).
 
 **Estructura exacta de arriba a abajo:**
 1. **Barra superior + Franja de 7 días:**
-   - Arriba: **🔥 Racha siempre visible** (ej. `🔥 3`), ícono **`+`** (Inbox), **`?`** (ayuda) y **`⚙`** (ajustes). Sin subtítulos largos de fecha/pretemporada repetidos.
-   - Debajo: franja de 7 días (`L M X J V S D` con número y puntitos de avance debajo; día seleccionado en píldora suave).
-2. **Bloque Hero (Anillo grande + 3 métricas al costado):**
-   - **Anillo SVG grande (148px, trazo 14px)** segmentado por color de meta (sin mezclar colores), `%` gigante en el centro y etiqueta corta (`HOY` o `CONSTANCIA`).
-   - A la derecha: 3 métricas compactas con ícono (`Meta`, `Roca`, `Racha`).
-3. **Tarjeta Heatmap de constancia:**
-   - Matriz compacta **7 filas (L–D) × 14 semanas** de cuadraditos redondeados cuyo brillo crece según cumplimiento diario, con rango de fechas discreto abajo.
-4. **UNA sola acción protagonista (La Roca):**
-   - Tarjeta destacada (borde/acento suave, mayor jerarquía que el resto) con **UN solo botón sólido grande** de alto contraste (ej. `EMPEZAR` o `HECHO`), sin 4 botones compitiendo.
-   - Sin textos repetidos ("Roca sugerida", "Según lo que falta de...", "1 en 3d", "Pretemporada" duplicado). Si hay bloque de foco interrumpido, mostrar solo un chip breve `Tanda 1 interrumpida` y botón `EMPEZAR TANDA 2`.
-5. **Lista ultra-limpia de ítems del día** (agrupada en `Tarde` y `Hábitos` — si un grupo está vacío, mostrar un botón compacto `+ Agregar` en vez de una frase muerta):
-   - Cada fila: **ícono colorido a la izquierda** + **nombre claro** (capitalizado, 1 sola línea) + **botón cuadrado redondeado `44×44px` con `✓`** a la derecha (contraste alto, tocable con el pulgar).
-   - **Ocultar metadatos técnicos de la fila:** NO mostrar `"Si me despierto, entonces..."`, `"0/66d"`, `"No cuentan en las 3 tareas"`, ni `"0/1 (0%)"` en la vista principal. Al tocar el ítem se abre un *bottom sheet* con su detalle (regla Si–Entonces, barra de 66 días, horario de recordatorio, botón Día difícil).
+   - Encabezado limpio (`Hoy` + fecha corta discreta estilo Apple `VIE, 11 DIC` arriba) + íconos `+`, `?` y `⚙` a la derecha.
+   - Franja de 7 días (`L M X J V S D` con número y puntitos de estado debajo; día seleccionado en píldora suave).
+2. **Bloque Hero de 3 columnas (1 sola tarjeta `#1C1C1E`):**
+   - **Izquierda (3 símbolos/puntos con color propio y dato compacto):**
+     1. **Días activos consecutivos** (racha, ej. ícono llama en círculo naranja + `1 d`).
+     2. **Progreso con las metas de la semana** (ícono semana en círculo verde + `40%`).
+     3. **Progreso a la meta del trimestre** (ícono meta en círculo cian/azul + `12%`).
+   - **Centro:** **Anillo SVG** (~104–116px, trazo grueso con `linearGradient`, puntas redondeadas y brillo suave `drop-shadow`, segmentado por color de meta) con `%` limpio en el centro.
+   - **Derecha (las 3 actividades del día, compactas y tocables):**
+     - Lista compacta de hasta 3 actividades diarias (símbolo pequeño + nombre corto en 1 línea con `ellipsis` para no ocupar espacio).
+     - **Al tocar cualquiera se tacha o destilda en 1 toque** (con tachado suave + ícono verde al completar y micro-animación). Si hay menos de 3, muestra un botón compacto `+`.
+     - *(En pantallas `<= 340px`, adaptar tamaño del anillo a `84px` o pasar las 3 actividades a una fila compacta debajo del anillo para que nunca se corte texto).*
+3. **Tarjeta Heatmap de constancia (`#1C1C1E`):**
+   - Matriz compacta **7 filas (L–D) × 14 semanas** de cuadraditos redondeados cuyo brillo crece según cumplimiento diario, con rango de fechas discreto arriba a la derecha.
+4. **Tarjeta Roca en 1 sola fila compacta (estilo Samsung Health / Apple):**
+   - Una fila limpia (`#1C1C1E`): ícono circular de la meta a la izquierda + título de la Roca (y chip breve `Tanda 1 interrumpida` si aplica) + **un único botón píldora `Empezar`** (o `Hecha`) a la derecha. Todo lo anterior cabe arriba del pliegue sin scroll.
+5. **Lista limpia de Hábitos (debajo):**
+   - Cada fila (`#1C1C1E`): ícono SVG circular a la izquierda + nombre capitalizado + botón cuadrado/circular redondeado `44×44px` con `✓` a la derecha. Tocar la fila abre *bottom sheet* con detalle (Si–Entonces, barra 66d, horario, Día difícil).
 
 ---
 
