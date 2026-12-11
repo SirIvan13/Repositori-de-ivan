@@ -10,6 +10,7 @@ import {
   aplicarSyncYValidar,
   construirPayloadHoyDesdeEstado,
 } from './domain/sync.js';
+import { sugerirConIA } from './ia.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,6 +81,7 @@ export function createApp({
   dbPath = DB_PATH,
   syncToken = process.env.SYNC_TOKEN || '',
   enableScheduler = true,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const app = express();
   app.use(express.json());
@@ -208,6 +210,15 @@ export function createApp({
     db.suscripciones = activas;
     guardarDB(db, dbPath);
     res.json({ ok: true, payload: ultimoPayload, resultados });
+  });
+
+  app.post('/api/ia/sugerir', requireSyncToken, async (req, res) => {
+    const { accion, datos } = req.body || {};
+    const resultado = await sugerirConIA({ accion, datos, fetchImpl });
+    if (!resultado.ok && !resultado.fallback) {
+      return res.status(400).json(resultado);
+    }
+    res.json(resultado);
   });
 
   if (enableScheduler) {

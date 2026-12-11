@@ -10,6 +10,7 @@ import {
   obtenerTareasActivas,
   validarMeta12S,
   validarPasoRuta,
+  validarSubmetas,
 } from './reglas.js';
 
 export function fechaEnTimezone(timezone = 'America/Argentina/Buenos_Aires', ahora = new Date()) {
@@ -57,10 +58,14 @@ export function aplicarSyncYValidar(db, cambios = {}) {
   const cierresSemanales = mergeLWW(db.cierresSemanales || [], cambios.cierresSemanales || []);
   const historialAjustes = mergeLWW(db.historialAjustes || [], cambios.historialAjustes || []);
 
-  // Agrupar tareas no borradas por fecha para validar RN001 y RN002
+  // Agrupar tareas no borradas por fecha para validar RN001, RN002 y submetas V3.1
   const porFecha = new Map();
   for (const t of tareas) {
     if (t.deleted) continue;
+    const checkSub = validarSubmetas(t.submetas);
+    if (!checkSub.ok) {
+      return { ok: false, codigo: checkSub.codigo, error: checkSub.error };
+    }
     const f = t.fecha || 'sin-fecha';
     if (!porFecha.has(f)) porFecha.set(f, []);
     porFecha.get(f).push(t);
@@ -123,7 +128,7 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     }
   }
 
-  // Validar pasosRuta (campos y RN003: máx. 3 acciones activas por meta y semana)
+  // Validar pasosRuta (campos y RN003: máx. 3 acciones semanales activas por meta y semana; eventos no cuentan)
   const pasosPorMetaSemana = new Map();
   for (const p of pasosRuta) {
     if (p.deleted) continue;
@@ -131,7 +136,7 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     if (!check.ok) {
       return { ok: false, codigo: check.codigo, error: check.error };
     }
-    if (p.estado !== 'movido') {
+    if (p.tipo !== 'evento' && p.estado !== 'movido') {
       const clave = `${p.metaId}:${p.semana}`;
       const cant = (pasosPorMetaSemana.get(clave) || 0) + 1;
       pasosPorMetaSemana.set(clave, cant);

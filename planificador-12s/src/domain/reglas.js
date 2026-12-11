@@ -5,6 +5,41 @@ export const MAX_METAS_POR_TRIMESTRE = 1;
 export const MAX_METAS_ANUALES = 4;
 export const MAX_METAS_ACTIVAS = MAX_METAS_ANUALES;
 export const MAX_ACCIONES_SEMANALES_META = 3;
+export const MAX_SUBMETAS = 5;
+export const MAX_HITOS_META = 3;
+
+/**
+ * V3.1: Valida una lista plana de hasta 5 submetas sin anidamiento.
+ */
+export function validarSubmetas(submetas = []) {
+  if (submetas === null || submetas === undefined) {
+    return { ok: true, submetas: [] };
+  }
+  if (!Array.isArray(submetas)) {
+    return { ok: false, codigo: 'SUBMETAS_INVALIDAS', error: 'Las submetas deben ser una lista plana.' };
+  }
+  if (submetas.length > MAX_SUBMETAS) {
+    return {
+      ok: false,
+      codigo: 'SUBMETAS_INVALIDAS',
+      error: `Máximo ${MAX_SUBMETAS} submetas por paso o tarea.`,
+    };
+  }
+  const limpias = [];
+  for (const s of submetas) {
+    if (!s || Array.isArray(s) || typeof s !== 'object' || 'submetas' in s || Array.isArray(s.hijos)) {
+      return {
+        ok: false,
+        codigo: 'SUBMETAS_INVALIDAS',
+        error: 'Las submetas no pueden estar anidadas.',
+      };
+    }
+    const titulo = String(s.titulo || '').trim();
+    if (!titulo) continue;
+    limpias.push({ titulo, hecha: Boolean(s.hecha) });
+  }
+  return { ok: true, submetas: limpias };
+}
 
 /**
  * RN001: Tareas activas del día (excluye las movidas a "no_hacer").
@@ -18,10 +53,23 @@ export function obtenerTareasActivas(tareas = []) {
  * Si es la primera tarea activa y no hay Highlight, tampoco lo fuerza si no se indica,
  * o permite marcarlo explícitamente.
  */
-export function agregarTareaDiaria(tareas = [], { id, titulo, esHighlight = false, forzarNoHacer = false, metaId = null, pasoId = null }) {
+export function agregarTareaDiaria(tareas = [], {
+  id,
+  titulo,
+  esHighlight = false,
+  forzarNoHacer = false,
+  metaId = null,
+  pasoId = null,
+  submetas = [],
+}) {
   const tituloLimpio = (titulo || '').trim();
   if (!tituloLimpio) {
     return { ok: false, error: 'Ingresa una descripción para la tarea.' };
+  }
+
+  const checkSub = validarSubmetas(submetas);
+  if (!checkSub.ok) {
+    return checkSub;
   }
 
   const activas = obtenerTareasActivas(tareas);
@@ -40,6 +88,7 @@ export function agregarTareaDiaria(tareas = [], { id, titulo, esHighlight = fals
     estado: forzarNoHacer ? 'no_hacer' : 'pendiente',
     metaId: metaId || null,
     pasoId: pasoId || null,
+    submetas: checkSub.submetas,
   };
 
   let resultado = [...tareas];
@@ -96,7 +145,7 @@ export function cambiarEstadoTarea(tareas = [], tareaId, nuevoEstado) {
 /**
  * RN004: Valida y crea un hábito con hábito previo + disparador de rutina existente + acción.
  */
-export function crearHabito({ id, nombre, habitoPrevio, disparadorRutina, accion, versionMinima = '' }) {
+export function crearHabito({ id, nombre, habitoPrevio, disparadorRutina, accion, versionMinima = '', metaId = null }) {
   const nombreLimpio = (nombre || '').trim();
   const previoLimpio = (habitoPrevio || '').trim();
   const disparadorLimpio = (disparadorRutina || '').trim();
@@ -127,6 +176,7 @@ export function crearHabito({ id, nombre, habitoPrevio, disparadorRutina, accion
       disparadorRutina: disparadorSinSi,
       accion: accionSinEntonces,
       versionMinima: tmvLimpia,
+      metaId: metaId || null,
       reglaSiEntonces: `Si ${disparadorSinSi}, entonces ${accionSinEntonces}`,
       estadoHoy: 'pendiente',
     },
@@ -271,7 +321,12 @@ export function validarMeta12S(metasExistentes = [], {
   fechaFin,
   trimestre = null,
   metaAnualId = null,
+  resultadoFinal = '',
   porques = [],
+  hitos = [],
+  color = null,
+  icono = null,
+  eslabon = '',
   activa = true,
 }) {
   const tituloLimpio = (titulo || '').trim();
@@ -283,7 +338,7 @@ export function validarMeta12S(metasExistentes = [], {
     return { ok: false, codigo: 'META_INVALIDA', error: 'Ingresa un título para la meta.' };
   }
   if (!metricaLimpia) {
-    return { ok: false, codigo: 'META_INVALIDA', error: 'RN003: La métrica de la meta es obligatoria.' };
+    return { ok: false, codigo: 'META_INVALIDA', error: 'RN003: La métrica anticipada de la meta es obligatoria.' };
   }
   if (!Number.isFinite(objNum) || objNum <= 0) {
     return { ok: false, codigo: 'META_INVALIDA', error: 'RN003: El valor objetivo debe ser un número mayor a 0.' };
@@ -307,6 +362,24 @@ export function validarMeta12S(metasExistentes = [], {
     : [];
   if (porquesLimpios.length > 5) {
     return { ok: false, codigo: 'META_INVALIDA', error: 'Máximo 5 porqués por meta.' };
+  }
+
+  if (hitos !== null && hitos !== undefined && !Array.isArray(hitos)) {
+    return { ok: false, codigo: 'META_INVALIDA', error: 'Los hitos deben ser una lista.' };
+  }
+  const hitosBrutos = Array.isArray(hitos) ? hitos : [];
+  const hitosLimpios = [];
+  for (const h of hitosBrutos) {
+    if (typeof h === 'string') {
+      const txt = h.trim();
+      if (txt) hitosLimpios.push({ titulo: txt, completado: false });
+    } else if (h && typeof h === 'object') {
+      const txt = String(h.titulo || '').trim();
+      if (txt) hitosLimpios.push({ titulo: txt, completado: Boolean(h.completado) });
+    }
+  }
+  if (hitosLimpios.length > MAX_HITOS_META) {
+    return { ok: false, codigo: 'META_INVALIDA', error: `Máximo ${MAX_HITOS_META} hitos por meta (uno por mes).` };
   }
 
   if (activa) {
@@ -343,7 +416,12 @@ export function validarMeta12S(metasExistentes = [], {
       fechaFin,
       trimestre: trimFinal,
       metaAnualId: metaAnualId || null,
+      resultadoFinal: String(resultadoFinal || '').trim(),
       porques: porquesLimpios,
+      hitos: hitosLimpios,
+      color: color ? String(color).trim() : null,
+      icono: icono ? String(icono).trim() : null,
+      eslabon: String(eslabon || '').trim().slice(0, 60),
       activa: Boolean(activa),
     },
   };
@@ -352,12 +430,15 @@ export function validarMeta12S(metasExistentes = [], {
 export const validarMetaTrimestral = validarMeta12S;
 
 /**
- * RN003 (V3): Valida un PasoRuta de una meta y limita a máx. 3 acciones semanales activas por meta.
+ * RN003 (V3.1): Valida un PasoRuta ('semanal' | 'evento').
+ * Los eventos no tienen semana y no consumen el límite de 3 acciones semanales.
  */
 export function validarPasoRuta(pasosExistentes = [], {
   id,
   metaId,
-  semana,
+  tipo = 'semanal',
+  semana = null,
+  origenSemana = null,
   titulo,
   cantidadObjetivo = 1,
   unidad = 'acciones',
@@ -366,14 +447,14 @@ export function validarPasoRuta(pasosExistentes = [], {
   estado = 'pendiente',
 }) {
   const tituloLimpio = (titulo || '').trim();
-  const semNum = Number(semana);
+  const tipoVal = tipo === 'evento' ? 'evento' : tipo === 'semanal' ? 'semanal' : null;
   const cantNum = Number(cantidadObjetivo);
 
   if (!metaId) {
     return { ok: false, codigo: 'PASO_INVALIDO', error: 'El paso debe pertenecer a una meta.' };
   }
-  if (!Number.isInteger(semNum) || semNum < 1 || semNum > 12) {
-    return { ok: false, codigo: 'PASO_INVALIDO', error: 'La semana del paso debe estar entre 1 y 12.' };
+  if (!tipoVal) {
+    return { ok: false, codigo: 'PASO_INVALIDO', error: 'Tipo de paso inválido (semanal o evento).' };
   }
   if (!tituloLimpio) {
     return { ok: false, codigo: 'PASO_INVALIDO', error: 'Ingresa un título para el paso.' };
@@ -385,36 +466,56 @@ export function validarPasoRuta(pasosExistentes = [], {
     return { ok: false, codigo: 'PASO_INVALIDO', error: 'Estado de paso inválido.' };
   }
 
-  if (estado !== 'movido') {
-    const activosEnSemana = pasosExistentes.filter(
-      (p) => !p.deleted && p.estado !== 'movido' && p.metaId === metaId && Number(p.semana) === semNum && p.id !== id
-    );
-    if (activosEnSemana.length >= MAX_ACCIONES_SEMANALES_META) {
-      return {
-        ok: false,
-        codigo: 'LIMITE_ACCIONES_SEMANA',
-        error: `RN003: Máximo ${MAX_ACCIONES_SEMANALES_META} acciones semanales activas por meta (semana ${semNum}).`,
-      };
-    }
+  const checkSub = validarSubmetas(submetas);
+  if (!checkSub.ok) {
+    return checkSub;
   }
 
-  const submetasLimpias = Array.isArray(submetas)
-    ? submetas
-        .filter((s) => s && String(s.titulo || '').trim())
-        .map((s) => ({ titulo: String(s.titulo).trim(), hecha: Boolean(s.hecha) }))
-    : [];
+  let semVal = null;
+  if (tipoVal === 'semanal') {
+    const semNum = Number(semana);
+    if (!Number.isInteger(semNum) || semNum < 1 || semNum > 12) {
+      return {
+        ok: false,
+        codigo: 'PASO_INVALIDO',
+        error: 'La semana del paso semanal debe estar entre 1 y 12 (semana 13 es de revisión).',
+      };
+    }
+    semVal = semNum;
+
+    if (estado !== 'movido') {
+      const activosEnSemana = pasosExistentes.filter(
+        (p) =>
+          !p.deleted &&
+          p.tipo !== 'evento' &&
+          p.estado !== 'movido' &&
+          p.metaId === metaId &&
+          Number(p.semana) === semNum &&
+          p.id !== id
+      );
+      if (activosEnSemana.length >= MAX_ACCIONES_SEMANALES_META) {
+        return {
+          ok: false,
+          codigo: 'LIMITE_ACCIONES_SEMANA',
+          error: `RN003: Máximo ${MAX_ACCIONES_SEMANALES_META} acciones semanales activas por meta (semana ${semNum}).`,
+        };
+      }
+    }
+  }
 
   return {
     ok: true,
     paso: {
       id: id || crypto.randomUUID(),
       metaId,
-      semana: semNum,
+      tipo: tipoVal,
+      semana: semVal,
+      origenSemana: origenSemana ? Number(origenSemana) : null,
       titulo: tituloLimpio,
       cantidadObjetivo: cantNum,
       unidad: (unidad || 'acciones').trim(),
       variante: variante ? String(variante).trim() : null,
-      submetas: submetasLimpias,
+      submetas: checkSub.submetas,
       estado,
     },
   };
@@ -439,10 +540,69 @@ export function calcularSemanaActualMeta(fechaFin, ahora = new Date()) {
 }
 
 /**
- * Avance de un PasoRuta: por submetas si tiene, o por tareas hechas / cantidadObjetivo.
+ * V3.1: Calcula { anio, trimestre (1-4), semana, esRevision } según trimestre calendario.
+ * La semana 1 empieza el primer lunes del trimestre; los días anteriores cuentan como semana 1.
+ * Semanas 1-12 son de ejecución; >= 13 es de revisión.
+ */
+export function semanaDelTrimestre(fecha = new Date(), timezone = 'America/Argentina/Buenos_Aires') {
+  let anio, mes, dia;
+  if (typeof fecha === 'string' && /^\d{4}-\d{2}-\d{2}/.test(fecha)) {
+    anio = Number(fecha.slice(0, 4));
+    mes = Number(fecha.slice(5, 7));
+    dia = Number(fecha.slice(8, 10));
+  } else {
+    const iso = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(fecha instanceof Date ? fecha : new Date(fecha));
+    anio = Number(iso.slice(0, 4));
+    mes = Number(iso.slice(5, 7));
+    dia = Number(iso.slice(8, 10));
+  }
+
+  const trimestre = Math.min(4, Math.max(1, Math.ceil(mes / 3)));
+  const mesInicio = (trimestre - 1) * 3 + 1;
+  const d0 = new Date(Date.UTC(anio, mesInicio - 1, 1));
+  const dow0 = d0.getUTCDay(); // 0=dom, 1=lun..6=sab
+  const offsetMon = dow0 === 1 ? 0 : dow0 === 0 ? 1 : 8 - dow0;
+  const msPrimerLunes = Date.UTC(anio, mesInicio - 1, 1 + offsetMon);
+  const msFecha = Date.UTC(anio, mes - 1, dia);
+
+  const semana = msFecha < msPrimerLunes ? 1 : Math.floor((msFecha - msPrimerLunes) / (7 * 86_400_000)) + 1;
+  return { anio, trimestre, semana, esRevision: semana >= 13 };
+}
+
+/**
+ * V3.1: Determina qué trimestre lleva ruta detallada (el actual, o el próximo en S13/fin de año).
+ */
+export function trimestreDetallable(ahora = new Date(), timezone = 'America/Argentina/Buenos_Aires') {
+  const info = semanaDelTrimestre(ahora, timezone);
+  if (info.esRevision || (info.trimestre === 4 && info.semana >= 11)) {
+    return info.trimestre === 4
+      ? { anio: info.anio + 1, trimestre: 1 }
+      : { anio: info.anio, trimestre: info.trimestre + 1 };
+  }
+  return { anio: info.anio, trimestre: info.trimestre };
+}
+
+/**
+ * Avance de un PasoRuta:
+ * - Si tipo === 'evento': tareas activas hechas vinculadas / cantidadObjetivo.
+ * - Si tiene submetas: submetas hechas / total.
+ * - Si no: estado === 'hecho' => 100%, o tareas vinculadas hechas / cantidadObjetivo.
  */
 export function progresoPaso(paso, tareasVinculadas = []) {
   if (!paso) return { hechas: 0, total: 0, porcentaje: 0 };
+  if (paso.tipo === 'evento') {
+    const total = Math.max(1, Number(paso.cantidadObjetivo) || 1);
+    const hechas = Math.min(
+      total,
+      tareasVinculadas.filter((t) => !t.deleted && t.pasoId === paso.id && t.estado === 'hecha').length
+    );
+    return { hechas, total, porcentaje: Math.min(100, Math.round((hechas / total) * 100)) };
+  }
   if (Array.isArray(paso.submetas) && paso.submetas.length > 0) {
     const total = paso.submetas.length;
     const hechas = paso.submetas.filter((s) => Boolean(s.hecha)).length;
@@ -460,12 +620,13 @@ export function progresoPaso(paso, tareasVinculadas = []) {
 }
 
 /**
- * Progreso promedio de los pasos activos en una semana (1–12).
+ * Progreso promedio de los pasos semanales activos en una semana (1–12).
  */
 export function progresoSemana({ semana, metaId = null, pasos = [], tareas = [] }) {
   const activos = pasos.filter(
     (p) =>
       !p.deleted &&
+      p.tipo !== 'evento' &&
       p.estado !== 'movido' &&
       Number(p.semana) === Number(semana) &&
       (!metaId || p.metaId === metaId)
@@ -498,6 +659,7 @@ export function progresoMes({ mes, metaId = null, pasos = [], tareas = [] }) {
   const activos = pasos.filter(
     (p) =>
       !p.deleted &&
+      p.tipo !== 'evento' &&
       p.estado !== 'movido' &&
       Number(p.semana) >= sIni &&
       Number(p.semana) <= sFin &&
@@ -558,7 +720,7 @@ export function progresoAnio(metas = [], pasos = [], tareas = []) {
 
 /**
  * Determina el estado del flujo en la pestaña Plan:
- * sin_plan | armando | agenda_domingo | vista
+ * sin_plan | armando | cierre_trimestre | agenda_domingo | vista
  */
 export function estadoPlan({
   planAnual = null,
@@ -578,18 +740,26 @@ export function estadoPlan({
     const yaCerro = semanaInicioActual
       ? cierresSemanales.some((c) => !c.deleted && c.semanaInicio === semanaInicioActual)
       : false;
-    if (!yaCerro) return 'agenda_domingo';
+    if (!yaCerro) {
+      if (semanaDelTrimestre(ahora, timezone).esRevision) {
+        return 'cierre_trimestre';
+      }
+      return 'agenda_domingo';
+    }
   }
   return 'vista';
 }
 
 /**
- * Mueve un PasoRuta a otra semana (1–12), validando RN003 y opcionalmente RN001 si mueve tareas a otra fecha.
+ * Mueve un PasoRuta semanal a otra semana (1–12), validando RN003 y opcionalmente RN001.
  */
 export function moverPaso({ pasos = [], tareas = [], pasoId, nuevaSemana, nuevaFechaTarea = null }) {
   const target = pasos.find((p) => !p.deleted && p.id === pasoId);
   if (!target) {
     return { ok: false, codigo: 'PASO_NO_ENCONTRADO', error: 'No se encontró el paso a mover.' };
+  }
+  if (target.tipo === 'evento') {
+    return { ok: false, codigo: 'PASO_EVENTO', error: 'Un evento no tiene semana fija para mover.' };
   }
   const semNum = Number(nuevaSemana);
   if (!Number.isInteger(semNum) || semNum < 1 || semNum > 12) {
@@ -597,12 +767,18 @@ export function moverPaso({ pasos = [], tareas = [], pasoId, nuevaSemana, nuevaF
       ok: false,
       codigo: 'FUERA_DE_12_SEMANAS',
       desborda12Semanas: true,
-      error: 'El paso no cabe dentro de las 12 semanas del trimestre.',
+      error: 'El paso no cabe dentro de las 12 semanas del trimestre (semana 13 es de revisión).',
     };
   }
 
   const activosDestino = pasos.filter(
-    (p) => !p.deleted && p.estado !== 'movido' && p.metaId === target.metaId && Number(p.semana) === semNum && p.id !== pasoId
+    (p) =>
+      !p.deleted &&
+      p.tipo !== 'evento' &&
+      p.estado !== 'movido' &&
+      p.metaId === target.metaId &&
+      Number(p.semana) === semNum &&
+      p.id !== pasoId
   );
   if (activosDestino.length >= MAX_ACCIONES_SEMANALES_META) {
     return {
@@ -635,10 +811,57 @@ export function moverPaso({ pasos = [], tareas = [], pasoId, nuevaSemana, nuevaF
   }
 
   const pasosActualizados = pasos.map((p) =>
-    p.id === pasoId ? { ...p, semana: semNum } : p
+    p.id === pasoId
+      ? {
+          ...p,
+          origenSemana: p.origenSemana ?? p.semana,
+          semana: semNum,
+        }
+      : p
   );
 
   return { ok: true, pasos: pasosActualizados, tareas: tareasActualizadas };
+}
+
+/**
+ * V3.1: Crea una TareaDiaria desde un PasoRuta (especialmente eventos) copiando sus submetas.
+ * Respeta RN001 en la fecha elegida.
+ */
+export function agendarEventoPaso({ paso, fecha, tareasExistentes = [], esHighlight = false }) {
+  if (!paso) {
+    return { ok: false, codigo: 'PASO_NO_ENCONTRADO', error: 'Falta el paso/evento a agendar.' };
+  }
+  if (!fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+    return { ok: false, codigo: 'FECHA_INVALIDA', error: 'Ingresa una fecha válida (YYYY-MM-DD).' };
+  }
+  const tareasDia = tareasExistentes.filter((t) => !t.deleted && t.fecha === fecha);
+  const submetasCopia = (paso.submetas || []).map((s) => ({ titulo: s.titulo, hecha: false }));
+  const res = agregarTareaDiaria(tareasDia, {
+    titulo: paso.titulo,
+    esHighlight,
+    metaId: paso.metaId || null,
+    pasoId: paso.id,
+    submetas: submetasCopia,
+  });
+  if (!res.ok) return res;
+  return {
+    ok: true,
+    tarea: { ...res.tarea, fecha },
+  };
+}
+
+/**
+ * V3.1: Orden de secciones de Hoy según la hora del día (0–23).
+ */
+export function ordenSeccionesHoy(hora = 10) {
+  const h = Number(hora);
+  if (h < 13) {
+    return { franja: 'manana', etiqueta: 'Mañana', orden: ['roca', 'camino', 'bloque_tarde', 'habitos'] };
+  }
+  if (h < 20) {
+    return { franja: 'tarde', etiqueta: 'Tarde', orden: ['bloque_tarde', 'roca', 'camino', 'habitos'] };
+  }
+  return { franja: 'noche', etiqueta: 'Cierre del día', orden: ['cierre', 'habitos', 'roca', 'bloque_tarde', 'camino'] };
 }
 
 /**
@@ -805,4 +1028,432 @@ export function evaluarAdaptacion({
   }
 
   return propuestas;
+}
+
+/**
+ * Fase 7: Cierra una semana marcando pendientes como no_hecha/no_hecho y calcula puntaje RN005.
+ */
+export function cerrarSemana({
+  semanaInicio,
+  tareasSemana = [],
+  habitosRegistrosSemana = [],
+  obstaculoPrincipal = '',
+} = {}) {
+  const tareasCerradas = tareasSemana.map((t) =>
+    !t.deleted && t.estado === 'pendiente' ? { ...t, estado: 'no_hecha' } : t
+  );
+  const registrosCerrados = habitosRegistrosSemana.map((r) =>
+    !r.deleted && r.estado === 'pendiente' ? { ...r, estado: 'no_hecho' } : r
+  );
+
+  const habitosNormalizados = registrosCerrados
+    .filter((r) => !r.deleted)
+    .map((r) => ({ estadoHoy: r.estado }));
+
+  const cumplimiento = calcularCumplimiento({
+    tareas: tareasCerradas.filter((t) => !t.deleted),
+    habitos: habitosNormalizados,
+  });
+
+  return {
+    cierre: {
+      id: `cierre_${semanaInicio}`,
+      semanaInicio,
+      cumplimientoPct: cumplimiento.porcentaje ?? 0,
+      tareasHechas: cumplimiento.tareasHechas,
+      tareasPlanificadas: cumplimiento.tareasPlanificadas,
+      habitosHechos: cumplimiento.habitosHechos,
+      habitosPlanificados: cumplimiento.habitosPlanificados,
+      obstaculoPrincipal: String(obstaculoPrincipal || '').trim(),
+    },
+    cumplimiento,
+    tareasCerradas,
+    registrosCerrados,
+  };
+}
+
+/**
+ * Fase 8: Desplaza +1 semana los pasos semanales pendientes desde `desdeSemana`,
+ * sin invadir la semana 13 (los que desbordan quedan en S12 y se listan en desbordados).
+ */
+export function reajustarRutaCascada({ pasos = [], metaId = null, desdeSemana = 1 } = {}) {
+  const desbordados = [];
+  const modificados = [];
+  const pasosActualizados = [...pasos];
+  const conteoPorSemana = new Map();
+
+  for (const p of pasosActualizados) {
+    if (!p.deleted && p.tipo !== 'evento' && p.estado !== 'movido' && p.semana !== null && p.semana !== undefined) {
+      const k = `${p.metaId}:${Number(p.semana)}`;
+      conteoPorSemana.set(k, (conteoPorSemana.get(k) || 0) + 1);
+    }
+  }
+
+  const indicesElegibles = pasosActualizados
+    .map((p, idx) => ({ p, idx }))
+    .filter(
+      ({ p }) =>
+        !p.deleted &&
+        p.tipo !== 'evento' &&
+        p.estado === 'pendiente' &&
+        (!metaId || p.metaId === metaId) &&
+        Number(p.semana) >= Number(desdeSemana)
+    )
+    .sort((a, b) => Number(b.p.semana) - Number(a.p.semana));
+
+  for (const { idx } of indicesElegibles) {
+    const p = pasosActualizados[idx];
+    const semActual = Number(p.semana);
+    if (semActual >= 12) {
+      desbordados.push(p);
+      continue;
+    }
+    const nextSem = semActual + 1;
+    const keyCurr = `${p.metaId}:${semActual}`;
+    const keyNext = `${p.metaId}:${nextSem}`;
+    if ((conteoPorSemana.get(keyNext) || 0) >= MAX_ACCIONES_SEMANALES_META) {
+      desbordados.push(p);
+      continue;
+    }
+    conteoPorSemana.set(keyCurr, Math.max(0, (conteoPorSemana.get(keyCurr) || 1) - 1));
+    conteoPorSemana.set(keyNext, (conteoPorSemana.get(keyNext) || 0) + 1);
+    const actualizado = {
+      ...p,
+      origenSemana: p.origenSemana ?? semActual,
+      semana: nextSem,
+    };
+    pasosActualizados[idx] = actualizado;
+    modificados.push(actualizado);
+  }
+
+  return {
+    ok: true,
+    pasos: pasosActualizados,
+    modificados,
+    desbordados,
+    desborda12Semanas: desbordados.length > 0,
+  };
+}
+
+/**
+ * Fase 8: Aplica una propuesta del motor adaptativo y genera el HistorialAjuste correspondiente.
+ */
+export function aplicarPropuestaAdaptativa({
+  propuesta,
+  pasos = [],
+  metaId = null,
+  semanaActual = 1,
+  hoyFecha = '',
+  registroDiaHoy = null,
+} = {}) {
+  const now = Date.now();
+  const pasosModificados = [];
+  let pasosResultado = [...pasos];
+  let registroDiaActualizado = null;
+  let desborda12Semanas = false;
+  let detalleExtra = '';
+
+  if (propuesta.tipo === 'mover_pasos_cascada') {
+    const res = reajustarRutaCascada({ pasos, metaId, desdeSemana: semanaActual });
+    pasosResultado = res.pasos;
+    pasosModificados.push(...res.modificados);
+    desborda12Semanas = res.desborda12Semanas;
+    if (desborda12Semanas) {
+      detalleExtra = ` (${res.desbordados.length} paso(s) permanecen en S12 por límite de 12 semanas)`;
+    }
+  } else if (propuesta.tipo === 'bajar_carga_70') {
+    pasosResultado = pasos.map((p) => {
+      if (!p.deleted && p.tipo !== 'evento' && p.estado === 'pendiente' && Number(p.semana) === Number(semanaActual)) {
+        const nuevaCant = Math.max(1, Math.round((Number(p.cantidadObjetivo) || 1) * 0.7));
+        const act = { ...p, cantidadObjetivo: nuevaCant };
+        pasosModificados.push(act);
+        return act;
+      }
+      return p;
+    });
+  } else if (propuesta.tipo === 'sobrecarga_progresiva') {
+    const sigSem = Math.min(12, Number(semanaActual) + 1);
+    pasosResultado = pasos.map((p) => {
+      if (!p.deleted && p.tipo !== 'evento' && p.estado === 'pendiente' && Number(p.semana) === sigSem) {
+        const prev = Number(p.cantidadObjetivo) || 1;
+        const nuevaCant = Math.max(prev + 1, Math.round(prev * 1.2));
+        const act = { ...p, cantidadObjetivo: nuevaCant };
+        pasosModificados.push(act);
+        return act;
+      }
+      return p;
+    });
+  } else if (propuesta.tipo === 'activar_tmv') {
+    registroDiaActualizado = {
+      id: registroDiaHoy?.id || hoyFecha,
+      fecha: hoyFecha,
+      estado: registroDiaHoy?.estado || 'pendiente',
+      diaDificil: true,
+    };
+  }
+
+  const historial = {
+    id: crypto.randomUUID(),
+    fecha: hoyFecha,
+    tipo: `aceptada:${propuesta.tipo}`,
+    propuestaId: propuesta.id,
+    detalle: `${propuesta.titulo}${detalleExtra}`,
+    updatedAt: now,
+    deleted: false,
+  };
+
+  return {
+    ok: true,
+    pasos: pasosResultado,
+    pasosModificados,
+    registroDiaActualizado,
+    desborda12Semanas,
+    historial,
+  };
+}
+
+/**
+ * Fase 11 (§2): Detecta si la métrica elegida depende de terceros (no 100% controlable).
+ */
+export function esMetricaControlable(texto = '') {
+  const s = String(texto || '').trim();
+  if (!s) return { controlable: true };
+  if (/\b(entrevista|entrevistas|trabajo|empleo|conseguir|ascenso|oferta|contrataci[oó]n|venta cerrada|pareja)\b/i.test(s)) {
+    return {
+      controlable: false,
+      sugerencia: 'Eso depende en parte de otros. ¿Querés medir acciones tuyas (ej. postulaciones o CV enviados) y dejarlo como resultado?',
+    };
+  }
+  return { controlable: true };
+}
+
+/**
+ * Fase 11 (§3): Generador puro de ruta semanal S1–S12 + eventos según RN003.
+ */
+export function generarRuta({
+  metaId,
+  unidad = 'acciones',
+  inicio = 5,
+  incremento = 5,
+  tope = 20,
+  semanaVariante = null,
+  variantes = null,
+  eventos = [],
+  semanaPreparacion = null,
+} = {}) {
+  const ini = Number(inicio);
+  const inc = Number(incremento);
+  const top = Number(tope);
+  const uni = String(unidad || 'acciones').trim() || 'acciones';
+
+  if (!metaId) {
+    return { ok: false, error: 'Se requiere metaId para generar la ruta.' };
+  }
+  if (!Number.isFinite(ini) || ini < 1) {
+    return { ok: false, error: 'La cantidad inicial debe ser mayor o igual a 1.' };
+  }
+  if (!Number.isFinite(inc) || inc < 0) {
+    return { ok: false, error: 'El incremento semanal debe ser mayor o igual a 0.' };
+  }
+  if (!Number.isFinite(top) || top < ini) {
+    return { ok: false, error: 'El tope semanal debe ser mayor o igual al inicio.' };
+  }
+
+  const pasos = [];
+  const prepTxt = typeof semanaPreparacion === 'string' ? semanaPreparacion.trim() : '';
+  if (prepTxt) {
+    const rPrep = validarPasoRuta(pasos, {
+      id: `${metaId}_s1`,
+      metaId,
+      tipo: 'semanal',
+      semana: 1,
+      titulo: prepTxt,
+      cantidadObjetivo: 1,
+      unidad: 'tarea',
+    });
+    if (!rPrep.ok) return rPrep;
+    pasos.push(rPrep.paso);
+  }
+
+  const startSem = prepTxt ? 2 : 1;
+  const semVar =
+    semanaVariante !== null && semanaVariante !== undefined && semanaVariante !== ''
+      ? Number(semanaVariante)
+      : null;
+
+  const primLabel =
+    variantes && typeof variantes === 'object' && !Array.isArray(variantes)
+      ? String(variantes.primaria || '').trim()
+      : Array.isArray(variantes)
+      ? String(variantes[1] || '').trim()
+      : '';
+
+  for (let s = startSem; s <= 12; s++) {
+    const n = s - startSem + 1;
+    const cantBase = Math.min(top, ini + inc * (n - 1));
+    let titulo = primLabel ? `${cantBase} ${uni} (${primLabel})` : `${cantBase} ${uni}`;
+    let varTag = primLabel || null;
+
+    if (semVar && Number.isInteger(semVar) && s >= semVar && variantes) {
+      if (typeof variantes === 'string' && variantes.trim()) {
+        varTag = variantes.trim();
+        titulo = `${cantBase} ${uni} (${varTag})`;
+      } else if (Array.isArray(variantes) && variantes.length >= 2) {
+        const sec = String(variantes[0] || '').trim();
+        const prim = String(variantes[1] || '').trim();
+        const secCant = Math.max(1, Math.min(cantBase - 1, Math.round(cantBase * 0.25)));
+        const primCant = Math.max(1, cantBase - secCant);
+        varTag = `${sec} + ${prim}`;
+        titulo = `${secCant} ${sec} + ${primCant} ${prim}`;
+      } else if (typeof variantes === 'object') {
+        const sec = String(variantes.secundaria || '').trim();
+        const prim = String(variantes.primaria || '').trim();
+        if (sec) {
+          const secCantReq = Number(variantes.cantidadSecundaria) || Math.max(1, Math.round(cantBase * 0.25));
+          const secCant = Math.max(1, Math.min(cantBase, secCantReq));
+          const primCant = Math.max(0, cantBase - secCant);
+          varTag = prim ? `${sec} + ${prim}` : sec;
+          titulo = primCant > 0 && prim ? `${secCant} ${sec} + ${primCant} ${prim}` : `${secCant} ${sec}`;
+        }
+      }
+    }
+
+    const rPaso = validarPasoRuta(pasos, {
+      id: `${metaId}_s${s}`,
+      metaId,
+      tipo: 'semanal',
+      semana: s,
+      titulo,
+      cantidadObjetivo: cantBase,
+      unidad: uni,
+      variante: varTag,
+    });
+    if (!rPaso.ok) return rPaso;
+    pasos.push(rPaso.paso);
+  }
+
+  const listaEventos = Array.isArray(eventos) ? eventos : [];
+  for (let i = 0; i < listaEventos.length; i++) {
+    const ev = listaEventos[i];
+    if (!ev || !String(ev.titulo || '').trim()) continue;
+    const rEv = validarPasoRuta(pasos, {
+      id: `${metaId}_ev${i + 1}`,
+      metaId,
+      tipo: 'evento',
+      semana: null,
+      titulo: ev.titulo,
+      cantidadObjetivo: ev.cantidadObjetivo ?? 1,
+      unidad: ev.unidad || 'eventos',
+      submetas: ev.submetas || [],
+    });
+    if (!rEv.ok) return rEv;
+    pasos.push(rEv.paso);
+  }
+
+  return { ok: true, pasos };
+}
+
+/**
+ * Fase 11 (§4): Determina de forma pura qué celebraciones disparar comparando dos snapshots.
+ */
+export function eventosCelebracion(estadoAntes = {}, estadoDespues = {}) {
+  const eventos = [];
+  const tAntes = Array.isArray(estadoAntes.tareasHoy) ? estadoAntes.tareasHoy : [];
+  const tDesp = Array.isArray(estadoDespues.tareasHoy) ? estadoDespues.tareasHoy : [];
+  const hAntes = Array.isArray(estadoAntes.habitosHoy) ? estadoAntes.habitosHoy : [];
+  const hDesp = Array.isArray(estadoDespues.habitosHoy) ? estadoDespues.habitosHoy : [];
+
+  const antesMapT = new Map(tAntes.map((t) => [t.id, t]));
+  const antesMapH = new Map(hAntes.map((h) => [h.id, h]));
+
+  const rocaHechaAntes = tAntes.some((t) => !t.deleted && t.esHighlight && t.estado === 'hecha');
+  const rocaHechaDesp = tDesp.some((t) => !t.deleted && t.esHighlight && t.estado === 'hecha');
+  if (!rocaHechaAntes && rocaHechaDesp) {
+    eventos.push({
+      tipo: 'roca_completada',
+      intensidad: 'alta',
+      frase: '¡Roca cumplida! Diste el paso más importante de hoy.',
+      estadoMascota: 'festeja',
+    });
+  }
+
+  if (
+    estadoDespues.cumplimientoPct === 100 &&
+    (estadoAntes.cumplimientoPct === null || estadoAntes.cumplimientoPct === undefined || estadoAntes.cumplimientoPct < 100)
+  ) {
+    eventos.push({
+      tipo: 'dia_completo',
+      intensidad: 'alta',
+      frase: '¡Día al 100%! Completaste todo lo que te propusiste hoy.',
+      estadoMascota: 'festeja',
+    });
+  }
+
+  const rAntes = Number(estadoAntes.rachaActual) || 0;
+  const rDesp = Number(estadoDespues.rachaActual) || 0;
+  if (rDesp > rAntes) {
+    eventos.push({
+      tipo: 'racha_sumada',
+      intensidad: 'media',
+      frase: `¡Racha de ${rDesp} días! Seguís sumando ritmo.`,
+      estadoMascota: 'festeja',
+    });
+  }
+
+  const pAntes = new Set(Array.isArray(estadoAntes.pasoCompletadoIds) ? estadoAntes.pasoCompletadoIds : []);
+  const pDesp = Array.isArray(estadoDespues.pasoCompletadoIds) ? estadoDespues.pasoCompletadoIds : [];
+  if (pDesp.some((id) => !pAntes.has(id))) {
+    eventos.push({
+      tipo: 'paso_completado',
+      intensidad: 'media',
+      frase: '¡Paso completado! Tu camino sigue avanzando.',
+      estadoMascota: 'festeja',
+    });
+  }
+
+  if (!estadoAntes.semanaCerrada && Boolean(estadoDespues.semanaCerrada)) {
+    const pct = Number(estadoDespues.cumplimientoPct) || 0;
+    const frase =
+      pct >= 80
+        ? `¡Tremenda semana (${pct}%)! Gran cierre para arrancar la próxima.`
+        : pct >= 50
+        ? `¡Semana cerrada (${pct}%)! Todo lo que hiciste suma.`
+        : '¡Semana cerrada! Lo importante es ajustar y seguir adelante.';
+    eventos.push({
+      tipo: 'semana_cerrada',
+      intensidad: 'alta',
+      frase,
+      estadoMascota: 'festeja',
+    });
+  }
+
+  for (const t of tDesp) {
+    if (t.deleted) continue;
+    const prev = antesMapT.get(t.id);
+    if (t.estado === 'hecha' && (!prev || prev.estado !== 'hecha')) {
+      eventos.push({
+        tipo: 'tarea_hecha',
+        intensidad: 'micro',
+        frase: '¡Bien ahí! Tarea hecha.',
+        estadoMascota: null,
+      });
+    }
+  }
+
+  for (const h of hDesp) {
+    if (h.deleted) continue;
+    const prev = antesMapH.get(h.id);
+    const estAct = h.estadoHoy || h.estado;
+    const estPrev = prev ? prev.estadoHoy || prev.estado : null;
+    if (estAct === 'hecho' && estPrev !== 'hecho') {
+      eventos.push({
+        tipo: 'habito_hecho',
+        intensidad: 'micro',
+        frase: '¡Bien ahí! Hábito cumplido.',
+        estadoMascota: null,
+      });
+    }
+  }
+
+  return eventos;
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { cerrarSemana } from '../src/domain/reglas.js';
 import {
   aplicarSyncYValidar,
   construirPayloadHoyDesdeEstado,
@@ -232,6 +233,70 @@ test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LW
     assert.equal(rDelInbox.status, 200);
     const delBody = await rDelInbox.json();
     assert.equal(delBody.inbox[0].deleted, true);
+
+    // V3.1: servidor rechaza > 5 submetas en tarea y permite PasoRuta tipo evento sin semana
+    const rSub6 = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        tareas: [{
+          id: 't_sub',
+          fecha: '2026-12-11',
+          titulo: 'Con muchas submetas',
+          estado: 'pendiente',
+          esHighlight: true,
+          submetas: [1, 2, 3, 4, 5, 6].map((n) => ({ titulo: `S${n}`, hecha: false })),
+          updatedAt: 3000,
+          deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rSub6.status, 400);
+    assert.equal((await rSub6.json()).codigo, 'SUBMETAS_INVALIDAS');
+
+    const rEvento = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        pasosRuta: [{
+          id: 'ev1',
+          metaId: 'm1',
+          tipo: 'evento',
+          semana: null,
+          titulo: 'Entrevista técnica',
+          cantidadObjetivo: 2,
+          submetas: [{ titulo: 'Explicar proyecto', hecha: false }],
+          estado: 'pendiente',
+          updatedAt: 3000,
+          deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rEvento.status, 200);
+
+    // Fase 7: Inbox procesado + cierre semanal sincronizados vía LWW
+    const cierreRes = cerrarSemana({
+      semanaInicio: '2026-12-07',
+      tareasSemana: [
+        { id: 'ts1', titulo: 'CV', estado: 'hecha', deleted: false },
+        { id: 'ts2', titulo: 'Mail', estado: 'pendiente', deleted: false },
+      ],
+      habitosRegistrosSemana: [{ id: 'rh1', estado: 'hecho', deleted: false }],
+      obstaculoPrincipal: 'Falta de foco a la tarde',
+    });
+    const rCierreInbox = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        inbox: [{ id: 'i2', texto: 'Llamar mentor', procesado: true, destino: 'semana', updatedAt: 4000, deleted: false }],
+        cierresSemanales: [{ ...cierreRes.cierre, updatedAt: 4000, deleted: false }],
+      }),
+    });
+    assert.equal(rCierreInbox.status, 200);
+    const bodyCierre = await rCierreInbox.json();
+    assert.equal(bodyCierre.inbox.find((x) => x.id === 'i2').procesado, true);
+    assert.equal(bodyCierre.cierresSemanales.length, 1);
+    assert.equal(bodyCierre.cierresSemanales[0].cumplimientoPct, 67);
   } finally {
     server.close();
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });

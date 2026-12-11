@@ -5,3 +5,17 @@
 - **Racha flexible (RN006):** Evalúa días ordenados ignorando `'pendiente'` del día en curso; `'cumplido'` y `'tmv'` suman +1, `'descanso'` es neutro, y se permite 1 `'fallado'` de gracia por semana ISO (lun–dom); el 2º fallo en la misma semana corta la racha.
 - **progresoAnio:** Calcula el promedio sobre los 4 trimestres del año (un trimestre sin meta cuenta 0%) y devuelve también el detalle `porTrimestre` (`1..4`).
 - **Alta de tareas en Hoy:** Dado que el FAB `+` pasa a capturar en `Inbox`, se ubica un botón compacto `+ Agregar tarea` en el encabezado de `TAREAS` (además de `+ Definir Highlight`) cuando hay menos de 3 tareas activas.
+- **Semana 13 (V3.1):** `semanaDelTrimestre(fecha)` inicia semana 1 el primer lunes del trimestre calendario (`1..4`); semanas 1–12 son ejecución y `>= 13` es revisión (`cierre_trimestre` en domingo).
+- **[REVISAR] trimestreDetallable:** Si hoy cae en S13 (revisión) o en Q4 semanas `>= 11`, el trimestre detallable pasa al trimestre siguiente.
+- **[REVISAR] MetaTrimestral.hitos:** Se normalizan a objetos `{ titulo, completado }` (máx. 3, aceptando strings) para soportar editar, completar y mover en Año.
+- **Habito.metaId (V3.1):** Los hábitos pueden vincularse opcionalmente a una meta de otro trimestre, mostrando su versión mínima (TMV) sin consumir acciones semanales.
+- **RN003 métrica anticipada (V3.1):** `MetaTrimestral` suma `resultadoFinal` opcional y texto de ayuda indicando que la métrica obligatoria debe ser anticipada y controlable.
+- **PasoRuta evento y agendar (V3.1):** `PasoRuta` soporta `tipo: 'semanal' | 'evento'`; los eventos no tienen semana ni consumen el límite semanal y `agendarEventoPaso` crea `TareaDiaria` copiando sus submetas.
+- **Submetas planas (V3.1):** Lista plana de máx. 5 submetas sin anidamiento en `PasoRuta` y `TareaDiaria`, validada en cliente y servidor.
+- **ordenSeccionesHoy (V3.1):** Ordena las secciones de `Hoy` según hora del día (`< 13` mañana/Roca, `13–20` bloque tarde, `>= 20` cierre del día).
+- **[REVISAR] Semana (marcar días pasados):** Permite marcar ítems aún en `'pendiente'`; ítems ya marcados en días pasados se muestran de solo lectura.
+- **[REVISAR] reajustarRutaCascada:** Si un paso pendiente en S12 desborda al desplazar +1, se mantiene en S12 (nunca toca S13) y se reporta en `desbordados[]`.
+- **[REVISAR] sobrecarga_progresiva:** Al aceptar, sube `cantidadObjetivo` en +20% (mín. +1) en los pasos pendientes de la semana siguiente.
+- **[REVISAR] Tipografía barra inferior (320px):** Las etiquetas de las 5 pestañas en `.bottom-nav` mantienen `12px` para entrar en `320px` sin recorte; el resto de textos, pills y celdas usan `>= 14px`.
+- **[REVISAR] generarRuta con variantes:** Cuando `semana >= semanaVariante`, reparte `cantidadObjetivo` entre secundaria (`cantidadSecundaria`) y primaria para mantener el tope semanal.
+- **[REVISAR] Modo ejemplo asistente (§6):** "Probar con datos de ejemplo" carga el borrador en `localStorage` sin sincronizar ni escribir en colecciones hasta confirmar el Paso 9.

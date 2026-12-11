@@ -1,26 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  agendarEventoPaso,
   agregarTareaDiaria,
+  aplicarPropuestaAdaptativa,
   calcularCumplimiento,
   calcularSemanaActualMeta,
+  cerrarSemana,
   crearHabito,
   debeDispararNotificacion,
+  esMetricaControlable,
   estadoDia,
   estadoPlan,
   evaluarAdaptacion,
+  eventosCelebracion,
   formatearPayloadNotificacionDiaria,
+  generarRuta,
   moverPaso,
   moverTareaANoHacer,
   obtenerTareasActivas,
+  ordenSeccionesHoy,
   progresoAnio,
   progresoMes,
   progresoMeta,
   progresoPaso,
   progresoSemana,
   rachaFlexible,
+  reajustarRutaCascada,
+  semanaDelTrimestre,
+  trimestreDetallable,
   validarMeta12S,
   validarPasoRuta,
+  validarSubmetas,
 } from '../src/domain/reglas.js';
 
 test('RN005: calcula cumplimiento combinado con desglose', () => {
@@ -380,4 +391,232 @@ test('evaluarAdaptacion: propone ajustes en atraso, checkpoint miércoles y adel
   assert.ok(tipos.includes('activar_tmv'));
   assert.ok(tipos.includes('sobrecarga_progresiva'));
   assert.equal(atraso.find((p) => p.tipo === 'mover_pasos_cascada').desborda12Semanas, true);
+});
+
+test('V3.1: semanaDelTrimestre, semana 13 revisión, cierre_trimestre y trimestreDetallable', () => {
+  const s1 = semanaDelTrimestre('2027-01-01');
+  assert.deepEqual(s1, { anio: 2027, trimestre: 1, semana: 1, esRevision: false });
+
+  const s13 = semanaDelTrimestre('2027-03-29');
+  assert.deepEqual(s13, { anio: 2027, trimestre: 1, semana: 13, esRevision: true });
+
+  // Domingo de semana 13 -> cierre_trimestre
+  const domS13 = new Date('2027-04-04T15:00:00Z'); // dom 4 abr sigue en Q2? No, 28 mar 2027 es domingo de S12/S13? Veamos 2026-12-28 (lun S13 Q4 2026) -> 2027-01-03 es 2027. En Q1 2026: primer lunes 5 ene, 30 mar = S13, dom 29 mar = S12; en 2025: 1 ene mié -> 6 ene lun -> 31 mar S13; en Q4 2026: 5 oct lun -> 28 dic lun S13 -> dom 3 ene es 2027. En Q2 2026: 6 abr lun -> 29 jun lun S13; en Q3 2026: 1 jul mié -> 6 jul lun -> 28 sep lun S13; en Q1 2028: 3 ene lun -> 27 mar lun S13 -> dom 2 abr? Wait: 2024 Q1: 1 ene lun -> 25 mar S13 -> dom 31 mar = S13!
+  const domQ1_2024_S13 = new Date('2024-03-31T15:00:00Z');
+  assert.equal(semanaDelTrimestre(domQ1_2024_S13).esRevision, true);
+  assert.equal(
+    estadoPlan({
+      planAnual: { id: 'a1', armando: false },
+      metas: [{ id: 'm1', activa: true }],
+      cierresSemanales: [],
+      ahora: domQ1_2024_S13,
+      semanaInicioActual: '2024-03-25',
+    }),
+    'cierre_trimestre'
+  );
+  assert.deepEqual(trimestreDetallable(domQ1_2024_S13), { anio: 2024, trimestre: 2 });
+
+  // PasoRuta semanal rechaza semana 13
+  const pS13 = validarPasoRuta([], { metaId: 'm1', semana: 13, titulo: 'No permitido' });
+  assert.equal(pS13.ok, false);
+});
+
+test('V3.1: eventos sin límite semanal, agendarEventoPaso (RN001), submetas planas máx. 5 y hitos máx. 3', () => {
+  // Submetas planas máx. 5 sin anidar
+  assert.equal(validarSubmetas([{ titulo: '1' }, { titulo: '2' }, { titulo: '3' }, { titulo: '4' }, { titulo: '5' }, { titulo: '6' }]).ok, false);
+  assert.equal(validarSubmetas([{ titulo: 'Anidada', submetas: [{ titulo: 'x' }] }]).ok, false);
+
+  // Hitos máx. 3
+  const meta4Hitos = validarMeta12S([], {
+    titulo: 'Gym',
+    metricaNombre: 'días',
+    valorObjetivo: 30,
+    fechaFin: '2027-06-30',
+    hitos: ['M1', 'M2', 'M3', 'M4'],
+  });
+  assert.equal(meta4Hitos.ok, false);
+
+  // Evento no tiene semana y no cuenta en el límite de 3 semanales
+  const ev = validarPasoRuta([], {
+    metaId: 'm1',
+    tipo: 'evento',
+    titulo: 'Entrevista',
+    cantidadObjetivo: 3,
+    submetas: [{ titulo: 'Aprender empresa' }, { titulo: 'Explicar proyecto' }],
+  });
+  assert.equal(ev.ok, true);
+  assert.equal(ev.paso.semana, null);
+
+  // Agendar evento crea TareaDiaria con copia de submetas y respeta RN001
+  const ag1 = agendarEventoPaso({ paso: ev.paso, fecha: '2027-01-15', tareasExistentes: [] });
+  assert.equal(ag1.ok, true);
+  assert.equal(ag1.tarea.pasoId, ev.paso.id);
+  assert.equal(ag1.tarea.submetas.length, 2);
+
+  // Avance de evento = tareas hechas / cantidadObjetivo
+  const progEv = progresoPaso(ev.paso, [{ id: 't1', pasoId: ev.paso.id, estado: 'hecha' }]);
+  assert.equal(progEv.hechas, 1);
+  assert.equal(progEv.total, 3);
+  assert.equal(progEv.porcentaje, 33);
+
+  // Habito.metaId opcional
+  const hab = crearHabito({
+    nombre: 'Gym',
+    habitoPrevio: 'Zapatillas listas',
+    disparadorRutina: 'termino trabajo',
+    accion: 'voy al gym',
+    versionMinima: '10 flexiones',
+    metaId: 'm2',
+  });
+  assert.equal(hab.ok, true);
+  assert.equal(hab.habito.metaId, 'm2');
+  assert.equal(hab.habito.versionMinima, '10 flexiones');
+});
+
+test('V3.1: ordenSeccionesHoy por franja horaria', () => {
+  assert.equal(ordenSeccionesHoy(9).orden[0], 'roca');
+  assert.equal(ordenSeccionesHoy(15).orden[0], 'bloque_tarde');
+  assert.equal(ordenSeccionesHoy(21).orden[0], 'cierre');
+});
+
+test('Fase 7 y 8: cerrarSemana y reajustarRutaCascada respetan RN005 y límite S12', () => {
+  const cierre = cerrarSemana({
+    semanaInicio: '2026-12-07',
+    tareasSemana: [
+      { id: 't1', estado: 'hecha' },
+      { id: 't2', estado: 'pendiente' },
+    ],
+    habitosRegistrosSemana: [
+      { id: 'r1', estado: 'hecho' },
+      { id: 'r2', estado: 'pendiente' },
+    ],
+    obstaculoPrincipal: 'Faltó tiempo el jueves',
+  });
+  assert.equal(cierre.cierre.cumplimientoPct, 50);
+  assert.equal(cierre.tareasCerradas[1].estado, 'no_hecha');
+  assert.equal(cierre.registrosCerrados[1].estado, 'no_hecho');
+
+  const cascada = reajustarRutaCascada({
+    metaId: 'm1',
+    desdeSemana: 11,
+    pasos: [
+      { id: 'p11', metaId: 'm1', tipo: 'semanal', semana: 11, estado: 'pendiente' },
+      { id: 'p12', metaId: 'm1', tipo: 'semanal', semana: 12, estado: 'pendiente' },
+    ],
+  });
+  assert.equal(cascada.pasos.find((p) => p.id === 'p11').semana, 12);
+  assert.equal(cascada.pasos.find((p) => p.id === 'p11').origenSemana, 11);
+  assert.equal(cascada.pasos.find((p) => p.id === 'p12').semana, 12); // nunca pasa a S13
+  assert.equal(cascada.desborda12Semanas, true);
+});
+
+test('Fase 8: aplicarPropuestaAdaptativa (cascada tope RN003/S12, 70%, sobrecarga, TMV e HistorialAjuste)', () => {
+  // Cascada con S12 llena (3 pasos) -> no excede 3 pasos en S12 ni toca S13
+  const pasosLlenos = [
+    { id: 's11', metaId: 'm1', tipo: 'semanal', semana: 11, cantidadObjetivo: 10, estado: 'pendiente' },
+    { id: 's12a', metaId: 'm1', tipo: 'semanal', semana: 12, cantidadObjetivo: 10, estado: 'pendiente' },
+    { id: 's12b', metaId: 'm1', tipo: 'semanal', semana: 12, cantidadObjetivo: 10, estado: 'pendiente' },
+    { id: 's12c', metaId: 'm1', tipo: 'semanal', semana: 12, cantidadObjetivo: 10, estado: 'pendiente' },
+  ];
+  const rCasc = aplicarPropuestaAdaptativa({
+    propuesta: { id: 'prop1', tipo: 'mover_pasos_cascada', titulo: 'Mover en cascada' },
+    pasos: pasosLlenos,
+    metaId: 'm1',
+    semanaActual: 11,
+    hoyFecha: '2026-12-10',
+  });
+  assert.equal(rCasc.desborda12Semanas, true);
+  assert.equal(rCasc.pasos.filter((p) => p.semana === 12).length, 3);
+  assert.equal(rCasc.pasos.find((p) => p.id === 's11').semana, 11);
+  assert.equal(rCasc.historial.tipo, 'aceptada:mover_pasos_cascada');
+  assert.match(rCasc.historial.detalle, /S12/);
+
+  // Bajar carga 70%
+  const r70 = aplicarPropuestaAdaptativa({
+    propuesta: { id: 'prop2', tipo: 'bajar_carga_70', titulo: 'Bajar al 70%' },
+    pasos: [{ id: 'p3', metaId: 'm1', tipo: 'semanal', semana: 3, cantidadObjetivo: 10, estado: 'pendiente' }],
+    semanaActual: 3,
+    hoyFecha: '2026-12-10',
+  });
+  assert.equal(r70.pasosModificados[0].cantidadObjetivo, 7);
+  assert.equal(r70.historial.propuestaId, 'prop2');
+
+  // Sobrecarga progresiva (+20% en S+1)
+  const rSobre = aplicarPropuestaAdaptativa({
+    propuesta: { id: 'prop3', tipo: 'sobrecarga_progresiva', titulo: 'Sobrecarga' },
+    pasos: [{ id: 'p4', metaId: 'm1', tipo: 'semanal', semana: 4, cantidadObjetivo: 10, estado: 'pendiente' }],
+    semanaActual: 3,
+    hoyFecha: '2026-12-10',
+  });
+  assert.equal(rSobre.pasosModificados[0].cantidadObjetivo, 12);
+
+  // Activar TMV
+  const rTmv = aplicarPropuestaAdaptativa({
+    propuesta: { id: 'prop4', tipo: 'activar_tmv', titulo: 'Modo Día Difícil' },
+    hoyFecha: '2026-12-10',
+    registroDiaHoy: { id: '2026-12-10', fecha: '2026-12-10', estado: 'pendiente' },
+  });
+  assert.equal(rTmv.registroDiaActualizado.diaDificil, true);
+  assert.equal(rTmv.historial.tipo, 'aceptada:activar_tmv');
+});
+
+test('Fase 11.1: generarRuta S1–S12 válida según RN003 y esMetricaControlable', () => {
+  const res = generarRuta({
+    metaId: 'm_trab',
+    unidad: 'CV',
+    inicio: 5,
+    incremento: 5,
+    tope: 20,
+    semanaVariante: 4,
+    variantes: { secundaria: 'presenciales', cantidadSecundaria: 3, primaria: 'web' },
+    semanaPreparacion: 'Armar CV base',
+    eventos: [
+      {
+        titulo: 'Entrevista',
+        cantidadObjetivo: 3,
+        unidad: 'entrevistas',
+        submetas: [{ titulo: 'Investigar empresa' }, { titulo: 'Explicar proyecto' }],
+      },
+    ],
+  });
+  assert.equal(res.ok, true);
+  const semanales = res.pasos.filter((p) => p.tipo === 'semanal');
+  const eventos = res.pasos.filter((p) => p.tipo === 'evento');
+  assert.equal(semanales.length, 12);
+  assert.equal(semanales[0].titulo, 'Armar CV base');
+  assert.equal(semanales[1].cantidadObjetivo, 5); // S2 -> inicio 5
+  assert.equal(semanales[2].cantidadObjetivo, 10); // S3 -> 10
+  assert.match(semanales[3].titulo, /^3 presenciales \+ 12 web$/); // S4 -> 15 repartido
+  assert.equal(semanales[11].cantidadObjetivo, 20); // tope 20
+  assert.equal(eventos.length, 1);
+  assert.equal(eventos[0].submetas.length, 2);
+
+  assert.equal(esMetricaControlable('CV enviados').controlable, true);
+  assert.equal(esMetricaControlable('Conseguir entrevista').controlable, false);
+});
+
+test('Fase 11.1: eventosCelebracion dispara festejos positivos y [] al desmarcar', () => {
+  const evRoca = eventosCelebracion(
+    { tareasHoy: [{ id: 't1', esHighlight: true, estado: 'pendiente' }], cumplimientoPct: 0, rachaActual: 2 },
+    { tareasHoy: [{ id: 't1', esHighlight: true, estado: 'hecha' }], cumplimientoPct: 100, rachaActual: 3 }
+  );
+  const tipos = evRoca.map((e) => e.tipo);
+  assert.ok(tipos.includes('roca_completada'));
+  assert.ok(tipos.includes('dia_completo'));
+  assert.ok(tipos.includes('racha_sumada'));
+  assert.ok(tipos.includes('tarea_hecha'));
+
+  const evCierreBajo = eventosCelebracion(
+    { semanaCerrada: false, cumplimientoPct: 30 },
+    { semanaCerrada: true, cumplimientoPct: 30 }
+  );
+  assert.equal(evCierreBajo[0].tipo, 'semana_cerrada');
+  assert.equal(evCierreBajo[0].estadoMascota, 'festeja');
+
+  // Al desmarcar no dispara celebraciones
+  const evDesmarcar = eventosCelebracion(
+    { tareasHoy: [{ id: 't1', esHighlight: true, estado: 'hecha' }], cumplimientoPct: 100 },
+    { tareasHoy: [{ id: 't1', esHighlight: true, estado: 'pendiente' }], cumplimientoPct: 0 }
+  );
+  assert.deepEqual(evDesmarcar, []);
 });
