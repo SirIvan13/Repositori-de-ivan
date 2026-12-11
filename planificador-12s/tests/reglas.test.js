@@ -9,13 +9,16 @@ import {
   cerrarSemana,
   crearHabito,
   debeDispararNotificacion,
+  esDomingoCierreTrimestre,
   esMetricaControlable,
   estadoDia,
   estadoPlan,
+  estadoPretemporada,
   evaluarAdaptacion,
   eventosCelebracion,
   formatearPayloadNotificacionDiaria,
   generarRuta,
+  inicioTrimestreFecha,
   moverPaso,
   moverTareaANoHacer,
   obtenerTareasActivas,
@@ -27,11 +30,15 @@ import {
   progresoSemana,
   rachaFlexible,
   reajustarRutaCascada,
+  registrarUnidadPaso,
   semanaDelTrimestre,
+  sugerirRocaHoy,
   trimestreDetallable,
+  trimestresConsecutivos,
   validarMeta12S,
   validarPasoRuta,
   validarSubmetas,
+  valorActualDerivadoMeta,
 } from '../src/domain/reglas.js';
 
 test('RN005: calcula cumplimiento combinado con desglose', () => {
@@ -619,4 +626,89 @@ test('Fase 11.1: eventosCelebracion dispara festejos positivos y [] al desmarcar
     { tareasHoy: [{ id: 't1', esHighlight: true, estado: 'pendiente' }], cumplimientoPct: 0 }
   );
   assert.deepEqual(evDesmarcar, []);
+});
+
+test('Bloque A1: inicio del ciclo, 4 trimestres consecutivos y Pretemporada (2026-12-11, 2027-05-10, 2027-03-30)', () => {
+  // 2026-12-11 -> arranca Q1 2027 (Q1–Q4 2027), en Pretemporada hasta lun 4 ene
+  const iniDic = trimestreDetallable('2026-12-11');
+  assert.deepEqual(iniDic, { anio: 2027, trimestre: 1 });
+  const consDic = trimestresConsecutivos(iniDic);
+  assert.deepEqual(consDic.map((c) => `${c.anio}-Q${c.trimestre}`), ['2027-Q1', '2027-Q2', '2027-Q3', '2027-Q4']);
+  const pretDic = estadoPretemporada({ inicio: iniDic }, '2026-12-11');
+  assert.equal(pretDic.enPretemporada, true);
+  assert.equal(pretDic.fechaInicio, '2027-01-04');
+  assert.equal(pretDic.etiqueta, 'Pretemporada · arrancás el lun 4 ene');
+
+  // 2027-05-10 -> Q2 2027 activo (Q2..Q4 2027 + Q1 2028), NO pretemporada
+  const iniMay = trimestreDetallable('2027-05-10');
+  assert.deepEqual(iniMay, { anio: 2027, trimestre: 2 });
+  const consMay = trimestresConsecutivos(iniMay);
+  assert.deepEqual(consMay.map((c) => `${c.anio}-Q${c.trimestre}`), ['2027-Q2', '2027-Q3', '2027-Q4', '2028-Q1']);
+  assert.equal(estadoPretemporada({ inicio: iniMay }, '2027-05-10').enPretemporada, false);
+
+  // 2027-03-30 -> S13 de Q1 2027 -> próximo trimestre Q2 2027 (en pretemporada hasta lun 5 abr)
+  const iniMar = trimestreDetallable('2027-03-30');
+  assert.deepEqual(iniMar, { anio: 2027, trimestre: 2 });
+  const pretMar = estadoPretemporada({ inicio: iniMar }, '2027-03-30');
+  assert.equal(pretMar.enPretemporada, true);
+  assert.equal(pretMar.fechaInicio, '2027-04-05');
+
+  // Validar 2 metas Q1 en años distintos (2026 y 2027) no choca
+  const m26 = validarMeta12S([], { titulo: 'M26', metricaNombre: 'x', valorObjetivo: 5, fechaFin: '2026-03-31', anio: 2026, trimestre: 1 });
+  const m27 = validarMeta12S([m26.meta], { titulo: 'M27', metricaNombre: 'x', valorObjetivo: 5, fechaFin: '2027-03-31', anio: 2027, trimestre: 1 });
+  assert.equal(m27.ok, true);
+});
+
+test('Bloque A2: cierre_trimestre en los 4 trimestres de 2027 y agenda_domingo en intermedio', () => {
+  const plan = { id: 'p27', armando: false };
+  const metas = [{ id: 'm1', activa: true }];
+  for (const domCierre of ['2027-03-28', '2027-06-27', '2027-09-26', '2027-12-26']) {
+    assert.equal(esDomingoCierreTrimestre(domCierre), true, `Esperado cierre en ${domCierre}`);
+    assert.equal(estadoPlan({ planAnual: plan, metas, cierresSemanales: [], ahora: domCierre }), 'cierre_trimestre');
+  }
+  assert.equal(esDomingoCierreTrimestre('2027-03-21'), false);
+  assert.equal(estadoPlan({ planAnual: plan, metas, cierresSemanales: [], ahora: '2027-03-21' }), 'agenda_domingo');
+});
+
+test('Bloque A3, A4 y A5: progreso por unidades sin doble conteo, Roca sugerida y gracia 7 días', () => {
+  const meta = { id: 'm1', titulo: 'Trabajo', metricaNombre: 'CV enviados', valorActual: 0, valorObjetivo: 20, fechaFin: '2027-03-31' };
+  let paso = { id: 'p2', metaId: 'm1', tipo: 'semanal', semana: 2, titulo: '10 CV', cantidadObjetivo: 10, unidadesRegistradas: 0, unidad: 'CV', estado: 'pendiente' };
+  paso = registrarUnidadPaso(paso, 1); // +1 CV directo
+  const tRes = agregarTareaDiaria([], { titulo: 'Enviar 4 CV', cantidad: 4, metaId: 'm1', pasoId: 'p2', esHighlight: true });
+  assert.equal(tRes.ok, true);
+  assert.equal(tRes.tarea.cantidad, 4);
+  const tareaHecha = { ...tRes.tarea, estado: 'hecha', deleted: false };
+
+  const progP = progresoPaso(paso, [tareaHecha]);
+  assert.equal(progP.hechas, 5); // 4 de tarea + 1 unidad directa
+  assert.equal(progP.porcentaje, 50);
+
+  // Sin doble conteo: tareaHecha tiene metaId y pasoId, debe contar solo una vez (5 total)
+  assert.equal(valorActualDerivadoMeta(meta, [paso], [tareaHecha]), 5);
+  assert.equal(progresoMeta(meta, [paso], [tareaHecha]).valorActual, 5);
+
+  // A4: Roca sugerida con restante = 5 en miércoles (quedan 5 días: mié..dom -> ceil(5/5)=1; si jueves quedan 4 días -> ceil(5/4)=2)
+  const sugJue = sugerirRocaHoy({ paso, tareas: [tareaHecha], diaSemana: 4 });
+  assert.equal(sugJue.cantidad, 2);
+  assert.equal(sugJue.titulo, 'Enviar 2 CV');
+
+  // A5: no propone atraso en los primeros 7 días ni en pretemporada
+  const sinAtraso7d = evaluarAdaptacion({
+    hoyFecha: '2027-01-08', // viernes (+4 días desde creación 2027-01-04)
+    diaSemana: 5,
+    progresoSemanaActual: 0,
+    pasos: [paso],
+    planCreadoEn: '2027-01-04',
+  });
+  assert.equal(sinAtraso7d.some((p) => p.tipo === 'mover_pasos_cascada'), false);
+
+  const sinAtrasoPre = evaluarAdaptacion({
+    hoyFecha: '2026-12-16',
+    diaSemana: 3,
+    progresoSemanaActual: 0,
+    pasos: [paso],
+    enPretemporada: true,
+    planCreadoEn: '2026-12-01',
+  });
+  assert.equal(sinAtrasoPre.some((p) => p.tipo === 'mover_pasos_cascada'), false);
 });

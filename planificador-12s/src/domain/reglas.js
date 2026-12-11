@@ -56,6 +56,7 @@ export function obtenerTareasActivas(tareas = []) {
 export function agregarTareaDiaria(tareas = [], {
   id,
   titulo,
+  cantidad = 1,
   esHighlight = false,
   forzarNoHacer = false,
   metaId = null,
@@ -65,6 +66,11 @@ export function agregarTareaDiaria(tareas = [], {
   const tituloLimpio = (titulo || '').trim();
   if (!tituloLimpio) {
     return { ok: false, error: 'Ingresa una descripción para la tarea.' };
+  }
+
+  const cantNum = Number(cantidad);
+  if (!Number.isFinite(cantNum) || cantNum < 1) {
+    return { ok: false, codigo: 'CANTIDAD_INVALIDA', error: 'La cantidad debe ser mayor o igual a 1.' };
   }
 
   const checkSub = validarSubmetas(submetas);
@@ -84,6 +90,7 @@ export function agregarTareaDiaria(tareas = [], {
   const nueva = {
     id: id || crypto.randomUUID(),
     titulo: tituloLimpio,
+    cantidad: cantNum,
     esHighlight: forzarNoHacer ? false : Boolean(esHighlight),
     estado: forzarNoHacer ? 'no_hacer' : 'pendiente',
     metaId: metaId || null,
@@ -308,17 +315,88 @@ export function inferirTrimestre(fechaFin) {
   return Math.min(4, Math.max(1, Math.ceil(mes / 3)));
 }
 
+export function finTrimestreISO(anio, trimestre) {
+  const mesFin = Number(trimestre) * 3;
+  const ultimoDia = new Date(Date.UTC(Number(anio), mesFin, 0)).getUTCDate();
+  return `${anio}-${String(mesFin).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`;
+}
+
+export function inicioTrimestreFecha(anio, trimestre) {
+  const a = Number(anio);
+  const t = Math.min(4, Math.max(1, Number(trimestre) || 1));
+  const mesInicio = (t - 1) * 3 + 1;
+  const d0 = new Date(Date.UTC(a, mesInicio - 1, 1));
+  const dow0 = d0.getUTCDay();
+  const offsetMon = dow0 === 1 ? 0 : dow0 === 0 ? 1 : 8 - dow0;
+  const msLunes = Date.UTC(a, mesInicio - 1, 1 + offsetMon);
+  return new Date(msLunes).toISOString().slice(0, 10);
+}
+
+export function trimestresConsecutivos(inicio = { anio: new Date().getFullYear(), trimestre: 1 }) {
+  const anioBase = Number(inicio?.anio) || new Date().getFullYear();
+  const trimBase = Math.min(4, Math.max(1, Number(inicio?.trimestre) || 1));
+  const lista = [];
+  for (let i = 0; i < 4; i++) {
+    const total = anioBase * 4 + (trimBase - 1) + i;
+    const anio = Math.floor(total / 4);
+    const trimestre = (total % 4) + 1;
+    lista.push({
+      indice: i + 1,
+      anio,
+      trimestre,
+      fechaInicio: inicioTrimestreFecha(anio, trimestre),
+      fechaFin: finTrimestreISO(anio, trimestre),
+    });
+  }
+  return lista;
+}
+
+export function estadoPretemporada(
+  planAnual = null,
+  ahora = new Date(),
+  timezone = 'America/Argentina/Buenos_Aires'
+) {
+  const inicio = planAnual?.inicio?.anio && planAnual?.inicio?.trimestre
+    ? { anio: Number(planAnual.inicio.anio), trimestre: Number(planAnual.inicio.trimestre) }
+    : trimestreDetallable(ahora, timezone);
+
+  const hoyISO =
+    typeof ahora === 'string' && /^\d{4}-\d{2}-\d{2}/.test(ahora)
+      ? ahora.slice(0, 10)
+      : new Intl.DateTimeFormat('en-CA', {
+          timeZone: timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(ahora instanceof Date ? ahora : new Date(ahora));
+
+  const fechaInicio = inicioTrimestreFecha(inicio.anio, inicio.trimestre);
+  const enPretemporada = hoyISO < fechaInicio;
+
+  let etiqueta = null;
+  if (enPretemporada) {
+    const d = new Date(`${fechaInicio}T12:00:00Z`);
+    const dias = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+    const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    etiqueta = `Pretemporada · arrancás el ${dias[d.getUTCDay()]} ${d.getUTCDate()} ${meses[d.getUTCMonth()]}`;
+  }
+
+  return { enPretemporada, inicio, fechaInicio, hoyISO, etiqueta };
+}
+
 /**
  * RN003 (V3): Valida y crea/actualiza una Meta Trimestral (12 semanas).
- * Exige metricaNombre y valorObjetivo (> 0), y máximo 1 meta activa por trimestre (4 al año).
+ * Exige metricaNombre y valorObjetivo (> 0), y máximo 1 meta activa por trimestre-año (4 al año).
  */
 export function validarMeta12S(metasExistentes = [], {
   id,
   titulo,
   metricaNombre,
   valorActual = 0,
+  ajusteManual = undefined,
   valorObjetivo,
   fechaFin,
+  anio = null,
   trimestre = null,
   metaAnualId = null,
   resultadoFinal = '',
@@ -356,6 +434,7 @@ export function validarMeta12S(metasExistentes = [], {
   if (!Number.isInteger(trimFinal) || trimFinal < 1 || trimFinal > 4) {
     return { ok: false, codigo: 'META_INVALIDA', error: 'El trimestre debe ser un entero entre 1 y 4.' };
   }
+  const anioFinal = Number(anio || fechaFin.slice(0, 4));
 
   const porquesLimpios = Array.isArray(porques)
     ? porques.map((p) => String(p || '').trim()).filter(Boolean)
@@ -386,14 +465,16 @@ export function validarMeta12S(metasExistentes = [], {
     const activasOtras = metasExistentes.filter(
       (m) => !m.deleted && m.activa !== false && m.id !== id
     );
-    const mismaTrimestre = activasOtras.filter(
-      (m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === trimFinal
-    );
+    const mismaTrimestre = activasOtras.filter((m) => {
+      const mTrim = m.trimestre || inferirTrimestre(m.fechaFin);
+      const mAnio = Number(m.anio || (m.fechaFin ? m.fechaFin.slice(0, 4) : anioFinal));
+      return mTrim === trimFinal && mAnio === anioFinal;
+    });
     if (mismaTrimestre.length >= MAX_METAS_POR_TRIMESTRE) {
       return {
         ok: false,
         codigo: 'LIMITE_METAS',
-        error: `RN003: Ya hay una meta activa en el trimestre ${trimFinal}. Archívala antes de activar otra.`,
+        error: `RN003: Ya hay una meta activa en el trimestre ${trimFinal} (${anioFinal}). Archívala antes de activar otra.`,
       };
     }
     if (activasOtras.length >= MAX_METAS_ANUALES) {
@@ -412,8 +493,12 @@ export function validarMeta12S(metasExistentes = [], {
       titulo: tituloLimpio,
       metricaNombre: metricaLimpia,
       valorActual: actNum,
+      ...(ajusteManual !== undefined && Number.isFinite(Number(ajusteManual))
+        ? { ajusteManual: Number(ajusteManual) }
+        : {}),
       valorObjetivo: objNum,
       fechaFin,
+      anio: anioFinal,
       trimestre: trimFinal,
       metaAnualId: metaAnualId || null,
       resultadoFinal: String(resultadoFinal || '').trim(),
@@ -441,6 +526,7 @@ export function validarPasoRuta(pasosExistentes = [], {
   origenSemana = null,
   titulo,
   cantidadObjetivo = 1,
+  unidadesRegistradas = 0,
   unidad = 'acciones',
   variante = null,
   submetas = [],
@@ -503,6 +589,11 @@ export function validarPasoRuta(pasosExistentes = [], {
     }
   }
 
+  const unidReg = Number(unidadesRegistradas || 0);
+  if (!Number.isFinite(unidReg) || unidReg < 0) {
+    return { ok: false, codigo: 'PASO_INVALIDO', error: 'Las unidades registradas deben ser >= 0.' };
+  }
+
   return {
     ok: true,
     paso: {
@@ -513,6 +604,7 @@ export function validarPasoRuta(pasosExistentes = [], {
       origenSemana: origenSemana ? Number(origenSemana) : null,
       titulo: tituloLimpio,
       cantidadObjetivo: cantNum,
+      unidadesRegistradas: unidReg,
       unidad: (unidad || 'acciones').trim(),
       variante: variante ? String(variante).trim() : null,
       submetas: checkSub.submetas,
@@ -579,7 +671,7 @@ export function semanaDelTrimestre(fecha = new Date(), timezone = 'America/Argen
  */
 export function trimestreDetallable(ahora = new Date(), timezone = 'America/Argentina/Buenos_Aires') {
   const info = semanaDelTrimestre(ahora, timezone);
-  if (info.esRevision || (info.trimestre === 4 && info.semana >= 11)) {
+  if (info.esRevision || (info.trimestre === 4 && info.semana >= 10)) {
     return info.trimestre === 4
       ? { anio: info.anio + 1, trimestre: 1 }
       : { anio: info.anio, trimestre: info.trimestre + 1 };
@@ -587,36 +679,41 @@ export function trimestreDetallable(ahora = new Date(), timezone = 'America/Arge
   return { anio: info.anio, trimestre: info.trimestre };
 }
 
+export function registrarUnidadPaso(paso, delta = 1) {
+  if (!paso) return null;
+  const prev = Number(paso.unidadesRegistradas) || 0;
+  const nuevo = Math.max(0, prev + (Number(delta) || 0));
+  const total = Math.max(1, Number(paso.cantidadObjetivo) || 1);
+  return {
+    ...paso,
+    unidadesRegistradas: nuevo,
+    estado: nuevo >= total && paso.estado === 'pendiente' ? 'hecho' : paso.estado,
+  };
+}
+
 /**
  * Avance de un PasoRuta:
- * - Si tipo === 'evento': tareas activas hechas vinculadas / cantidadObjetivo.
- * - Si tiene submetas: submetas hechas / total.
- * - Si no: estado === 'hecho' => 100%, o tareas vinculadas hechas / cantidadObjetivo.
+ * - Suma cantidad (default 1) de tareas hechas vinculadas + unidadesRegistradas del paso.
+ * - Si paso semanal tiene submetas (y sin registros numéricos), usa submetas hechas / total.
  */
 export function progresoPaso(paso, tareasVinculadas = []) {
-  if (!paso) return { hechas: 0, total: 0, porcentaje: 0 };
-  if (paso.tipo === 'evento') {
-    const total = Math.max(1, Number(paso.cantidadObjetivo) || 1);
-    const hechas = Math.min(
-      total,
-      tareasVinculadas.filter((t) => !t.deleted && t.pasoId === paso.id && t.estado === 'hecha').length
-    );
-    return { hechas, total, porcentaje: Math.min(100, Math.round((hechas / total) * 100)) };
-  }
-  if (Array.isArray(paso.submetas) && paso.submetas.length > 0) {
+  if (!paso) return { hechas: 0, hechasRaw: 0, total: 0, porcentaje: 0 };
+  const unidadesDirectas = Math.max(0, Number(paso.unidadesRegistradas) || 0);
+  const hechasTareas = tareasVinculadas
+    .filter((t) => !t.deleted && t.pasoId === paso.id && t.estado === 'hecha')
+    .reduce((acc, t) => acc + Math.max(1, Number(t.cantidad) || 1), 0);
+
+  if (paso.tipo !== 'evento' && Array.isArray(paso.submetas) && paso.submetas.length > 0 && unidadesDirectas === 0 && hechasTareas === 0) {
     const total = paso.submetas.length;
     const hechas = paso.submetas.filter((s) => Boolean(s.hecha)).length;
-    return { hechas, total, porcentaje: Math.min(100, Math.round((hechas / total) * 100)) };
+    return { hechas, hechasRaw: hechas, total, porcentaje: Math.min(100, Math.round((hechas / total) * 100)) };
   }
+
   const total = Math.max(1, Number(paso.cantidadObjetivo) || 1);
-  if (paso.estado === 'hecho') {
-    return { hechas: total, total, porcentaje: 100 };
-  }
-  const hechas = Math.min(
-    total,
-    tareasVinculadas.filter((t) => !t.deleted && t.pasoId === paso.id && t.estado === 'hecha').length
-  );
-  return { hechas, total, porcentaje: Math.min(100, Math.round((hechas / total) * 100)) };
+  const suma = hechasTareas + unidadesDirectas;
+  const hechasRaw = paso.estado === 'hecho' ? Math.max(total, suma) : suma;
+  const hechas = Math.min(total, hechasRaw);
+  return { hechas, hechasRaw, total, porcentaje: Math.min(100, Math.round((hechas / total) * 100)) };
 }
 
 /**
@@ -680,42 +777,112 @@ export function progresoMes({ mes, metaId = null, pasos = [], tareas = [] }) {
   };
 }
 
-/**
- * Progreso de una MetaTrimestral combinando su ruta (si tiene pasos) y su métrica.
- */
-export function progresoMeta(meta, pasos = [], tareas = []) {
-  if (!meta) return { porcentaje: 0, metricaPct: 0, rutaPct: null };
-  const obj = Math.max(1, Number(meta.valorObjetivo) || 1);
-  const metricaPct = Math.min(100, Math.max(0, Math.round(((Number(meta.valorActual) || 0) / obj) * 100)));
-  const pasosMeta = pasos.filter((p) => !p.deleted && p.estado !== 'movido' && p.metaId === meta.id);
-  if (pasosMeta.length === 0) {
-    return { porcentaje: metricaPct, metricaPct, rutaPct: null };
+export function valorActualDerivadoMeta(meta, pasos = [], tareas = []) {
+  if (!meta) return 0;
+  const pasosMeta = pasos.filter((p) => !p.deleted && p.metaId === meta.id);
+  const unidadesPasos = pasosMeta.reduce((acc, p) => acc + progresoPaso(p, tareas).hechasRaw, 0);
+  const tareasSinPaso = tareas
+    .filter((t) => !t.deleted && t.metaId === meta.id && !t.pasoId && t.estado === 'hecha')
+    .reduce((acc, t) => acc + Math.max(1, Number(t.cantidad) || 1), 0);
+  const unidadesTotales = unidadesPasos + tareasSinPaso;
+  if (meta.ajusteManual !== undefined && meta.ajusteManual !== null) {
+    return Math.max(0, unidadesTotales + (Number(meta.ajusteManual) || 0));
   }
-  const suma = pasosMeta.reduce((acc, p) => acc + progresoPaso(p, tareas).porcentaje, 0);
-  const rutaPct = Math.round(suma / pasosMeta.length);
-  return { porcentaje: rutaPct, metricaPct, rutaPct };
+  if (unidadesTotales > 0) {
+    return unidadesTotales;
+  }
+  return Math.max(0, Number(meta.valorActual) || 0);
 }
 
 /**
- * Progreso anual promediando los 4 trimestres (trimestre sin meta cuenta 0%).
+ * Progreso de una MetaTrimestral combinando su ruta (si tiene pasos) y su métrica derivada.
  */
-export function progresoAnio(metas = [], pasos = [], tareas = []) {
+export function progresoMeta(meta, pasos = [], tareas = []) {
+  if (!meta) return { porcentaje: 0, metricaPct: 0, rutaPct: null, valorActual: 0 };
+  const obj = Math.max(1, Number(meta.valorObjetivo) || 1);
+  const valorActual = valorActualDerivadoMeta(meta, pasos, tareas);
+  const metricaPct = Math.min(100, Math.max(0, Math.round((valorActual / obj) * 100)));
+  const pasosMeta = pasos.filter((p) => !p.deleted && p.estado !== 'movido' && p.metaId === meta.id);
+  if (pasosMeta.length === 0) {
+    return { porcentaje: metricaPct, metricaPct, rutaPct: null, valorActual };
+  }
+  const suma = pasosMeta.reduce((acc, p) => acc + progresoPaso(p, tareas).porcentaje, 0);
+  const rutaPct = Math.round(suma / pasosMeta.length);
+  return { porcentaje: rutaPct, metricaPct, rutaPct, valorActual };
+}
+
+/**
+ * Progreso anual promediando 4 trimestres consecutivos (desde inicio o Q1..Q4).
+ */
+export function progresoAnio(metas = [], pasos = [], tareas = [], inicio = null) {
+  const slots = inicio?.anio && inicio?.trimestre
+    ? trimestresConsecutivos(inicio)
+    : [1, 2, 3, 4].map((t) => ({ indice: t, anio: null, trimestre: t }));
+
   const porTrimestre = [];
   let suma = 0;
-  for (let t = 1; t <= 4; t++) {
-    const meta = metas.find(
-      (m) => !m.deleted && m.activa !== false && (m.trimestre || inferirTrimestre(m.fechaFin)) === t
-    ) || metas.find(
-      (m) => !m.deleted && (m.trimestre || inferirTrimestre(m.fechaFin)) === t
-    ) || null;
+  for (const slot of slots) {
+    const matchSlot = (m) => {
+      const mTrim = m.trimestre || inferirTrimestre(m.fechaFin);
+      if (mTrim !== slot.trimestre) return false;
+      if (!slot.anio) return true;
+      const mAnio = Number(m.anio || (m.fechaFin ? m.fechaFin.slice(0, 4) : slot.anio));
+      return mAnio === slot.anio;
+    };
+    const meta =
+      metas.find((m) => !m.deleted && m.activa !== false && matchSlot(m)) ||
+      metas.find((m) => !m.deleted && matchSlot(m)) ||
+      null;
     const pct = meta ? progresoMeta(meta, pasos, tareas).porcentaje : 0;
-    porTrimestre.push({ trimestre: t, metaId: meta?.id || null, porcentaje: pct });
+    porTrimestre.push({
+      indice: slot.indice,
+      anio: slot.anio,
+      trimestre: slot.trimestre,
+      metaId: meta?.id || null,
+      porcentaje: pct,
+    });
     suma += pct;
   }
   return {
     porcentaje: Math.round(suma / 4),
     porTrimestre,
   };
+}
+
+export function esDomingoCierreTrimestre(
+  ahora = new Date(),
+  timezone = 'America/Argentina/Buenos_Aires'
+) {
+  let hoyISO;
+  let esDom;
+  if (typeof ahora === 'string' && /^\d{4}-\d{2}-\d{2}/.test(ahora)) {
+    hoyISO = ahora.slice(0, 10);
+    esDom = new Date(`${hoyISO}T12:00:00Z`).getUTCDay() === 0;
+  } else {
+    const dObj = ahora instanceof Date ? ahora : new Date(ahora);
+    const diaStr = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(dObj);
+    esDom = diaStr === 'Sun';
+    hoyISO = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dObj);
+  }
+  if (!esDom) return false;
+
+  const dLun = new Date(`${hoyISO}T12:00:00Z`);
+  dLun.setUTCDate(dLun.getUTCDate() + 1);
+  const lunesISO = dLun.toISOString().slice(0, 10);
+
+  const hoyInfo = semanaDelTrimestre(hoyISO, timezone);
+  const lunInfo = semanaDelTrimestre(lunesISO, timezone);
+  return Boolean(
+    hoyInfo.esRevision ||
+    lunInfo.esRevision ||
+    lunInfo.trimestre !== hoyInfo.trimestre ||
+    lunInfo.anio !== hoyInfo.anio
+  );
 }
 
 /**
@@ -734,14 +901,17 @@ export function estadoPlan({
   const metasActivas = metas.filter((m) => !m.deleted && m.activa !== false);
   if (planAnual.armando || metasActivas.length === 0) return 'armando';
 
-  const diaStr = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(ahora);
+  const diaStr =
+    typeof ahora === 'string' && /^\d{4}-\d{2}-\d{2}/.test(ahora)
+      ? new Date(`${ahora.slice(0, 10)}T12:00:00Z`).getUTCDay() === 0 ? 'Sun' : 'Other'
+      : new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(ahora);
   const esDomingo = diaStr === 'Sun';
   if (esDomingo) {
     const yaCerro = semanaInicioActual
       ? cierresSemanales.some((c) => !c.deleted && c.semanaInicio === semanaInicioActual)
       : false;
     if (!yaCerro) {
-      if (semanaDelTrimestre(ahora, timezone).esRevision) {
+      if (esDomingoCierreTrimestre(ahora, timezone)) {
         return 'cierre_trimestre';
       }
       return 'agenda_domingo';
@@ -951,8 +1121,30 @@ export function evaluarAdaptacion({
   progresoSemanaActual = null,
   pasos = [],
   cierresSemanales = [],
+  planCreadoEn = null,
+  enPretemporada = false,
+  trimestreIniciado = true,
 } = {}) {
   const propuestas = [];
+
+  let diasDesdeCreacion = null;
+  if (planCreadoEn && /^\d{4}-\d{2}-\d{2}/.test(hoyFecha)) {
+    const creadoISO =
+      typeof planCreadoEn === 'string' && /^\d{4}-\d{2}-\d{2}/.test(planCreadoEn)
+        ? planCreadoEn.slice(0, 10)
+        : Number.isFinite(Number(planCreadoEn))
+        ? new Date(Number(planCreadoEn)).toISOString().slice(0, 10)
+        : null;
+    if (creadoISO) {
+      diasDesdeCreacion = Math.floor(
+        (Date.parse(`${hoyFecha.slice(0, 10)}T00:00:00Z`) - Date.parse(`${creadoISO}T00:00:00Z`)) / 86_400_000
+      );
+    }
+  }
+  const enGraciaInicial =
+    Boolean(enPretemporada) ||
+    !trimestreIniciado ||
+    (diasDesdeCreacion !== null && diasDesdeCreacion < 7);
 
   if (diaSemana === 3) {
     propuestas.push({
@@ -974,10 +1166,10 @@ export function evaluarAdaptacion({
     });
   }
 
-  // Atraso desde miércoles a domingo (lun=1..dom=7)
+  // Atraso desde miércoles a domingo (lun=1..dom=7), solo fuera de pretemporada y tras los primeros 7 días
   const diaLun = diaSemana === 0 ? 7 : diaSemana;
   const esperado = Math.round((diaLun / 7) * 100);
-  if (progresoSemanaActual !== null && diaLun >= 3 && progresoSemanaActual < esperado - 15) {
+  if (!enGraciaInicial && progresoSemanaActual !== null && diaLun >= 3 && progresoSemanaActual < esperado - 15) {
     const pasosPendientes = pasos.filter(
       (p) => !p.deleted && p.estado === 'pendiente' && Number(p.semana) >= Number(semanaActual)
     );
@@ -1456,4 +1648,45 @@ export function eventosCelebracion(estadoAntes = {}, estadoDespues = {}) {
   }
 
   return eventos;
+}
+
+/**
+ * A4: Sugiere una Roca para hoy dividida por los días restantes de la semana según el paso activo.
+ */
+export function sugerirRocaHoy({ paso = null, tareas = [], diaSemana = 1 } = {}) {
+  if (!paso || paso.deleted || paso.estado === 'hecho') return null;
+  const prog = progresoPaso(paso, tareas);
+  const restante = Math.max(0, prog.total - prog.hechas);
+  if (restante <= 0) return null;
+
+  const diaLun = diaSemana === 0 ? 7 : diaSemana;
+  const diasRestantes = Math.max(1, 8 - diaLun);
+  const cantidad = Math.ceil(restante / diasRestantes);
+
+  const unidad = String(paso.unidad || 'acciones').trim();
+  if (prog.total <= 1 || unidad === 'tarea' || unidad === 'tareas') {
+    return {
+      titulo: paso.titulo,
+      cantidad: 1,
+      restante,
+      diasRestantes,
+      pasoId: paso.id,
+      metaId: paso.metaId || null,
+    };
+  }
+
+  const verbo = /cv|postulaci|mail|correo|mensaje/i.test(unidad)
+    ? 'Enviar'
+    : /hora|min|bloque|sesi/i.test(unidad)
+    ? 'Hacer'
+    : 'Completar';
+
+  return {
+    titulo: `${verbo} ${cantidad} ${unidad}`,
+    cantidad,
+    restante,
+    diasRestantes,
+    pasoId: paso.id,
+    metaId: paso.metaId || null,
+  };
 }

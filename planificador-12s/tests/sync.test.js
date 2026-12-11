@@ -297,6 +297,31 @@ test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LW
     assert.equal(bodyCierre.inbox.find((x) => x.id === 'i2').procesado, true);
     assert.equal(bodyCierre.cierresSemanales.length, 1);
     assert.equal(bodyCierre.cierresSemanales[0].cumplimientoPct, 67);
+
+    // Bloque A: cantidad >= 1 en tarea, unidadesRegistradas en paso y PlanAnual.inicio
+    const rCantidadBad = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        tareas: [{ id: 'tc_bad', fecha: '2027-01-10', titulo: 'Bad', cantidad: 0, estado: 'pendiente', updatedAt: 5000, deleted: false }],
+      }),
+    });
+    assert.equal(rCantidadBad.status, 400);
+    assert.equal((await rCantidadBad.json()).codigo, 'CANTIDAD_INVALIDA');
+
+    const rCantOk = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        planesAnuales: [{ id: 'pa_init', anio: 2027, inicio: { anio: 2027, trimestre: 1 }, mision: 'Ok', updatedAt: 5000, deleted: false }],
+        tareas: [{ id: 'tc_ok', fecha: '2027-01-10', titulo: 'Enviar 4 CV', cantidad: 4, estado: 'hecha', pasoId: 'p1', metaId: 'm1', updatedAt: 5000, deleted: false }],
+        pasosRuta: [{ id: 'p1', metaId: 'm1', semana: 3, titulo: 'Paso 1', cantidadObjetivo: 10, unidadesRegistradas: 2, estado: 'pendiente', updatedAt: 5000, deleted: false }],
+      }),
+    });
+    assert.equal(rCantOk.status, 200);
+    const bodyCant = await rCantOk.json();
+    assert.equal(bodyCant.tareas.find((t) => t.id === 'tc_ok').cantidad, 4);
+    assert.equal(bodyCant.pasosRuta.find((p) => p.id === 'p1').unidadesRegistradas, 2);
   } finally {
     server.close();
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });

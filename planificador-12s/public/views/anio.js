@@ -6,6 +6,8 @@ import {
   progresoMeta,
   progresoPaso,
   semanaDelTrimestre,
+  trimestreDetallable,
+  trimestresConsecutivos,
 } from '/domain/reglas.js';
 import { renderMascotaSVG } from '/fx.js';
 
@@ -24,7 +26,7 @@ function ringAnioHTML(pct) {
     <div class="ring-sm">
       <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
         <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" />
-        <circle class="ring-fg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
+        <circle class="ring-fg ${val === 100 ? 'completo' : ''}" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
       </svg>
       <span class="ring-text">${val}%</span>
     </div>
@@ -48,34 +50,37 @@ export function renderAnio(ctx) {
 
   const planes = (ctx.state.planesAnuales || []).filter((p) => !p.deleted);
   const plan = planes[0] || null;
+  const trimDet = trimestreDetallable(new Date());
+  const inicioCiclo = plan?.inicio || trimDet;
+  const slots = trimestresConsecutivos(inicioCiclo);
   const semInfo = semanaDelTrimestre(new Date());
-  const anioActual = plan?.anio || semInfo.anio || new Date().getFullYear();
+  const tituloAnios = slots[0].anio === slots[3].anio ? `${slots[0].anio}` : `${slots[0].anio}–${slots[3].anio}`;
 
   const metasTodas = (ctx.state.metas || []).filter((m) => !m.deleted);
   const pasosActivos = (ctx.state.pasosRuta || []).filter((p) => !p.deleted);
   const tareasActivas = (ctx.state.tareas || []).filter((t) => !t.deleted);
 
-  const resumenAnio = progresoAnio(metasTodas, pasosActivos, tareasActivas);
+  const resumenAnio = progresoAnio(metasTodas, pasosActivos, tareasActivas, inicioCiclo);
   const metasActivasCount = resumenAnio.porTrimestre.filter((x) => Boolean(x.metaId)).length;
 
-  // Encabezado + anillo anual
+  // Encabezado + anillo anual (sin % duplicado)
   const headCard = document.createElement('article');
   headCard.className = 'card';
   headCard.style.marginBottom = '16px';
   headCard.innerHTML = `
     <div class="section-head">
       <div>
-        <h2 style="margin:0;">Año ${anioActual}</h2>
+        <h2 style="margin:0;">Ciclo ${tituloAnios}</h2>
         <div class="muted">${plan?.mision ? `Misión: ${plan.mision}` : 'Definí tu misión y metas en Plan.'}</div>
       </div>
-      <span class="pill acc">${metasActivasCount}/4 Q</span>
+      <span class="pill acc">${metasActivasCount}/4 metas</span>
     </div>
     ${!plan ? renderMascotaSVG('saluda', 'Todavía no armaste tu cadena del año.') : ''}
     <div style="display:flex;align-items:center;gap:16px;margin-top:12px;">
       ${ringAnioHTML(resumenAnio.porcentaje)}
       <div class="progress-meta">
-        <div class="stat-giant">${resumenAnio.porcentaje}%</div>
-        <div class="muted">Promedio de los 4 trimestres planificados</div>
+        <div class="item-title">Progreso del ciclo</div>
+        <div class="muted">Promedio de los 4 trimestres consecutivos</div>
       </div>
     </div>
   `;
@@ -88,28 +93,36 @@ export function renderAnio(ctx) {
   }
   root.appendChild(headCard);
 
-  // 4 Metas (Q1..Q4)
+  // 4 Metas consecutivas (ej. Q1 2027..Q4 2027)
   const secMetas = document.createElement('section');
   secMetas.className = 'section-block';
-  secMetas.innerHTML = `<div class="section-head"><span class="section-title">METAS POR TRIMESTRE</span></div>`;
+  secMetas.innerHTML = `<div class="section-head"><span class="section-title">CADENA DE METAS</span></div>`;
   const stack = document.createElement('div');
   stack.className = 'cards-stack';
 
-  for (let q = 1; q <= 4; q++) {
+  for (const slot of slots) {
+    const q = slot.trimestre;
+    const matchSlot = (m) => {
+      const mTrim = m.trimestre || inferirTrimestre(m.fechaFin);
+      if (mTrim !== q) return false;
+      const mAnio = Number(m.anio || (m.fechaFin ? m.fechaFin.slice(0, 4) : slot.anio));
+      return mAnio === slot.anio;
+    };
     const meta =
-      metasTodas.find((m) => m.activa !== false && (m.trimestre || inferirTrimestre(m.fechaFin)) === q) ||
-      metasTodas.find((m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === q) ||
+      metasTodas.find((m) => m.activa !== false && matchSlot(m)) ||
+      metasTodas.find((m) => matchSlot(m)) ||
+      metasTodas.find((m) => m.activa !== false && (m.trimestre || inferirTrimestre(m.fechaFin)) === q && !m.anio) ||
       null;
 
     const card = document.createElement('article');
     card.className = 'card';
-    if (q === semInfo.trimestre) card.style.borderColor = 'var(--accent)';
+    if (q === trimDet.trimestre && slot.anio === trimDet.anio) card.style.borderColor = 'var(--accent)';
 
     if (!meta) {
       card.innerHTML = `
         <div class="section-head" style="margin-bottom:0;">
           <div>
-            <span class="pill">Q${q}</span>
+            <span class="pill">Q${q} ${slot.anio}</span>
             <span class="muted" style="margin-left:8px;">Sin meta asignada</span>
           </div>
         </div>
@@ -131,16 +144,16 @@ export function renderAnio(ctx) {
 
     const top = document.createElement('div');
     top.innerHTML = `
-      ${q > 1 && meta.eslabon ? `<div class="chain-link">↓ porque ${meta.eslabon}</div>` : ''}
+      ${slot.indice > 1 && meta.eslabon ? `<div class="chain-link"><span class="chain-link-lbl">↓ porque ${meta.eslabon}</span></div>` : ''}
       <div class="section-head">
         <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-          <span class="goal-badge goal-${meta.color || 'blue'}">${meta.icono || '🎯'} Q${q}</span>
+          <span class="goal-badge goal-${meta.color || 'blue'}">${meta.icono || '🎯'} Q${q} ${slot.anio}</span>
           <span class="item-title" style="overflow-wrap:anywhere;">${meta.titulo}</span>
         </div>
         <span class="pill">${prog.porcentaje}%</span>
       </div>
       <div class="muted" style="margin-bottom:8px;">
-        ${meta.metricaNombre}: ${meta.valorActual}/${meta.valorObjetivo}${meta.activa === false ? ' · Archivada' : ''}
+        ${meta.metricaNombre}: ${prog.valorActual}/${meta.valorObjetivo}${meta.activa === false ? ' · Archivada' : ''}
       </div>
       <div class="bar ${prog.porcentaje >= 100 ? 'ok' : ''}">
         <div class="bar-fill" style="width:${Math.min(100, Math.max(0, prog.porcentaje))}%"></div>

@@ -90,7 +90,7 @@ export function renderSemana(ctx) {
   const leyenda = document.createElement('div');
   leyenda.className = 'muted';
   leyenda.style.marginTop = '8px';
-  leyenda.textContent = '● cumplido · ◐ TMV · ○ pendiente · ┄ fallado';
+  leyenda.textContent = '● cumplido · ◐ mínimo · ○ pendiente · ┄ fallado';
   cardFranja.append(statRow, grid, leyenda);
   root.appendChild(cardFranja);
 

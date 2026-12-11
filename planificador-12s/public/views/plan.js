@@ -4,6 +4,7 @@ import {
   cerrarSemana,
   crearHabito,
   esMetricaControlable,
+  estadoPretemporada,
   eventosCelebracion,
   generarRuta,
   inferirTrimestre,
@@ -13,8 +14,10 @@ import {
   progresoMeta,
   semanaDelTrimestre,
   trimestreDetallable,
+  trimestresConsecutivos,
   validarMeta12S,
   validarPasoRuta,
+  valorActualDerivadoMeta,
 } from '/domain/reglas.js';
 import {
   abrirBottomSheet,
@@ -452,7 +455,8 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
   root.appendChild(card);
 }
 
-function crearBorradorInicial(anio = new Date().getFullYear()) {
+function crearBorradorInicial() {
+  const inicio = trimestreDetallable(new Date());
   const mBase = PLANTILLAS_METAS.slice(0, 4).map((p, idx) => ({
     key: p.key,
     titulo: p.titulo,
@@ -466,7 +470,8 @@ function crearBorradorInicial(anio = new Date().getFullYear()) {
     hitos: [...p.hitos],
   }));
   return {
-    anio,
+    anio: inicio.anio,
+    inicio,
     paso: 1,
     mision: 'Progresar y volverme responsable',
     evaluacionAreas: { trabajo: 5, salud: 5, relaciones: 5 },
@@ -484,11 +489,13 @@ function crearBorradorInicial(anio = new Date().getFullYear()) {
   };
 }
 
-function crearBorradorEjemplo(anio = new Date().getFullYear()) {
+function crearBorradorEjemplo() {
+  const inicio = trimestreDetallable(new Date());
   const defs = ['trabajo', 'gym', 'ingles', 'pareja'].map((k) => PLANTILLAS_METAS.find((p) => p.key === k));
   const eslabones = ['', 'pago el gym', 'con lo que sobra', 'mientras estudio inglés'];
   return {
-    anio,
+    anio: inicio.anio,
+    inicio,
     paso: 1,
     mision: 'Progresar y volverme responsable',
     evaluacionAreas: { trabajo: 5, salud: 5, relaciones: 5, crecimiento: 5 },
@@ -775,7 +782,7 @@ function renderAsistente(root, ctx) {
       if (idx > 0) {
         const linkRow = document.createElement('div');
         linkRow.className = 'chain-link';
-        linkRow.innerHTML = '<span>↓ porque</span>';
+        linkRow.innerHTML = '<span class="chain-link-lbl">↓ porque</span>';
         const inpLink = document.createElement('input');
         inpLink.type = 'text';
         inpLink.placeholder = 'ej. con lo que pago lo siguiente…';
@@ -803,12 +810,14 @@ function renderAsistente(root, ctx) {
         ctx.render();
       });
 
+      const slotsDraft = trimestresConsecutivos(draft.inicio || trimestreDetallable(new Date()));
+      const slotD = slotsDraft[idx] || { trimestre: idx + 1, anio: draft.anio };
       const headRow = document.createElement('div');
       headRow.className = 'section-head';
       headRow.style.marginBottom = '0';
-      headRow.innerHTML = `<div style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="goal-badge goal-${m.color || 'blue'}">Q${idx + 1}</span><span class="item-title">${m.icono || '🎯'} ${m.titulo}</span></div>`;
+      headRow.innerHTML = `<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;"><span class="goal-badge goal-${m.color || 'blue'}">Q${slotD.trimestre} ${slotD.anio}</span><span class="item-title">${m.icono || '🎯'} ${m.titulo}</span></div>`;
       const acts = document.createElement('div');
-      acts.className = 'actions';
+      acts.className = 'actions-nowrap';
       if (idx > 0) {
         acts.appendChild(ctx.crearBotonSimple('↑', () => {
           [draft.seleccionadas[idx - 1], draft.seleccionadas[idx]] = [draft.seleccionadas[idx], draft.seleccionadas[idx - 1]];
@@ -1000,18 +1009,33 @@ function renderAsistente(root, ctx) {
     previewWrap.className = 'route-zigzag';
     const pintarPreview = () => {
       previewWrap.innerHTML = '';
+      const zzPattern = [0, 1, 2, 1, 0, 5, 6, 5];
+      const svgConn = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svgConn.setAttribute('class', 'zigzag-connector');
+      svgConn.setAttribute('aria-hidden', 'true');
+      previewWrap.appendChild(svgConn);
+
+      const nodeButtons = [];
       draft.pasosPreview.forEach((p, idx) => {
-        const step = document.createElement('div');
-        step.className = `route-step ${idx === 0 ? 'now' : ''} ${idx % 2 === 0 ? 'zz-left' : 'zz-right'}`;
-        const b = document.createElement('span');
-        b.className = 'step-badge';
-        b.textContent = p.tipo === 'evento' ? '⚡' : `S${p.semana}`;
-        const rc = document.createElement('button');
-        rc.type = 'button';
-        rc.className = 'row-card';
-        rc.style.textAlign = 'left';
-        rc.innerHTML = `<div class="section-head" style="margin-bottom:0;"><b>${p.titulo}</b><span class="pill">${p.cantidadObjetivo} ${p.unidad}</span></div>`;
-        rc.addEventListener('click', () => {
+        const cls = zzPattern[idx % zzPattern.length];
+        const wrap = document.createElement('div');
+        wrap.className = 'route-zigzag-item';
+        const nodeWrap = document.createElement('div');
+        nodeWrap.className = `duolingo-node-wrap zz-s${cls}`;
+
+        const nodeBtn = document.createElement('button');
+        nodeBtn.type = 'button';
+        nodeBtn.className = `duolingo-node ${idx === 0 ? 'now' : ''}`;
+        nodeBtn.textContent = p.tipo === 'evento' ? '⚡' : `S${p.semana}`;
+        nodeBtn.title = p.titulo;
+
+        const lbl = document.createElement('div');
+        lbl.className = 'muted';
+        lbl.style.fontWeight = '700';
+        lbl.style.textAlign = 'center';
+        lbl.textContent = p.titulo;
+
+        nodeBtn.addEventListener('click', () => {
           abrirBottomSheet({
             titulo: p.tipo === 'evento' ? 'Editar evento' : `Editar Semana ${p.semana}`,
             renderBody: (body, cerrar) => {
@@ -1036,8 +1060,29 @@ function renderAsistente(root, ctx) {
             },
           });
         });
-        step.append(b, rc);
-        previewWrap.appendChild(step);
+
+        nodeWrap.append(nodeBtn, lbl);
+        wrap.appendChild(nodeWrap);
+        previewWrap.appendChild(wrap);
+        nodeButtons.push(nodeBtn);
+      });
+
+      requestAnimationFrame(() => {
+        if (!previewWrap.isConnected || nodeButtons.length < 2) return;
+        const boxRect = previewWrap.getBoundingClientRect();
+        svgConn.setAttribute('viewBox', `0 0 ${Math.max(1, boxRect.width)} ${Math.max(1, boxRect.height)}`);
+        let dPath = '';
+        for (let i = 0; i < nodeButtons.length - 1; i++) {
+          const r1 = nodeButtons[i].getBoundingClientRect();
+          const r2 = nodeButtons[i + 1].getBoundingClientRect();
+          const x1 = r1.left - boxRect.left + r1.width / 2;
+          const y1 = r1.top - boxRect.top + r1.height / 2;
+          const x2 = r2.left - boxRect.left + r2.width / 2;
+          const y2 = r2.top - boxRect.top + r2.height / 2;
+          const my = (y1 + y2) / 2;
+          dPath += `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)} `;
+        }
+        svgConn.innerHTML = `<path d="${dPath}" fill="none" stroke="var(--border)" stroke-width="4" stroke-linecap="round" />`;
       });
     };
     const regenerar = () => {
@@ -1083,7 +1128,7 @@ function renderAsistente(root, ctx) {
       'beforeend',
       `${renderMascotaSVG('animo', 'Un día difícil también cuenta si cumplís tu mínimo.')}
        <h2 style="margin-bottom:8px;">¿Cuál es tu mínimo en un día malo?</h2>
-       <div class="muted" style="margin-bottom:12px;">Versión mínima (TMV) para no cortar tu racha.</div>`
+       <div class="muted" style="margin-bottom:12px;">Tu mínimo: la versión más chica que igual cuenta para no cortar tu racha.</div>`
     );
     const inp = document.createElement('input');
     inp.type = 'text';
@@ -1166,10 +1211,14 @@ function renderAsistente(root, ctx) {
     btnEmpezar.textContent = '🚀 Empezar hoy';
     btnEmpezar.addEventListener('click', () => {
       const now = Date.now();
-      const planId = `plan_${draft.anio}`;
+      const inicioCiclo = draft.inicio || trimestreDetallable(new Date());
+      const slots = trimestresConsecutivos(inicioCiclo);
+      const planId = `plan_${inicioCiclo.anio}`;
       const planObj = {
         id: planId,
-        anio: draft.anio,
+        anio: inicioCiclo.anio,
+        inicio: inicioCiclo,
+        creadoEn: now,
         mision: draft.mision || 'Mi plan anual',
         areas: Object.keys(draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 }),
         evaluacionAreas: draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 },
@@ -1185,16 +1234,17 @@ function renderAsistente(root, ctx) {
       const pasosNuevos = [];
       const acumMetas = [];
       draft.seleccionadas.forEach((m, idx) => {
-        const tNum = idx + 1;
+        const slot = slots[idx] || { anio: inicioCiclo.anio, trimestre: idx + 1, fechaFin: finTrimestreISO(inicioCiclo.anio, idx + 1) };
         const cantObjetivo = idx === 0 ? (Number(m.cantSem) || 10) * 12 : Math.max(1, (m.hitos || []).filter(Boolean).length || 3);
         const rM = validarMeta12S(acumMetas, {
-          id: `meta_${draft.anio}_q${tNum}_${now}`,
+          id: `meta_${slot.anio}_q${slot.trimestre}_${now}`,
           titulo: m.titulo,
           metricaNombre: m.metricaNombre || 'acciones',
           valorActual: 0,
           valorObjetivo: cantObjetivo,
-          fechaFin: finTrimestreISO(draft.anio, tNum),
-          trimestre: tNum,
+          fechaFin: slot.fechaFin,
+          anio: slot.anio,
+          trimestre: slot.trimestre,
           metaAnualId: planId,
           resultadoFinal: m.resultadoFinal || '',
           hitos: (m.hitos || []).filter(Boolean).slice(0, 3).map((h) => ({ titulo: h, completado: false })),
@@ -1431,14 +1481,17 @@ function renderAgendaDomingo(root, ctx) {
       card.appendChild(p);
     } else {
       for (const m of metasActivas) {
+        const derivado = valorActualDerivadoMeta(m, ctx.state.pasosRuta, ctx.state.tareas);
+        const ajusteActual = Number(m.ajusteManual) || 0;
         const row = document.createElement('div');
         row.className = 'row-card';
         row.style.marginBottom = '8px';
         row.innerHTML = `
           <div class="section-head">
-            <b>Q${m.trimestre || inferirTrimestre(m.fechaFin)} · ${m.titulo}</b>
-            <span class="pill">${m.valorActual}/${m.valorObjetivo} ${m.metricaNombre}</span>
+            <b>Q${m.trimestre || inferirTrimestre(m.fechaFin)} ${m.anio || ''} · ${m.titulo}</b>
+            <span class="pill">${derivado}/${m.valorObjetivo} ${m.metricaNombre}</span>
           </div>
+          <div class="muted">Derivado de tu camino (ajustes manuales como corrección)</div>
         `;
         const acts = document.createElement('div');
         acts.className = 'actions';
@@ -1447,26 +1500,31 @@ function renderAgendaDomingo(root, ctx) {
         inp.min = '0';
         inp.step = 'any';
         inp.style.maxWidth = '100px';
-        inp.value = String(m.valorActual ?? 0);
+        inp.value = String(derivado);
         inp.setAttribute('aria-label', `Valor actual de ${m.titulo}`);
         acts.append(
-          ctx.crearBotonSimple('-1', () => {
+          ctx.crearBotonSimple('-1 corrección', () => {
+            const nuevoAj = ajusteActual - 1;
             ctx.guardarEnColeccion('metas', {
               ...m,
-              valorActual: Math.max(0, (Number(m.valorActual) || 0) - 1),
+              ajusteManual: nuevoAj,
+              valorActual: Math.max(0, derivado - 1),
             });
           }),
-          ctx.crearBotonSimple('+1', () => {
+          ctx.crearBotonSimple('+1 corrección', () => {
+            const nuevoAj = ajusteActual + 1;
             ctx.guardarEnColeccion('metas', {
               ...m,
-              valorActual: (Number(m.valorActual) || 0) + 1,
+              ajusteManual: nuevoAj,
+              valorActual: derivado + 1,
             });
           }),
           inp,
           ctx.crearBotonSimple('Guardar', () => {
             const val = Number(inp.value);
             if (!Number.isFinite(val) || val < 0) return;
-            ctx.guardarEnColeccion('metas', { ...m, valorActual: val });
+            const delta = val - derivado;
+            ctx.guardarEnColeccion('metas', { ...m, ajusteManual: ajusteActual + delta, valorActual: val });
           })
         );
         row.appendChild(acts);
@@ -1740,7 +1798,7 @@ function renderAgendaDomingo(root, ctx) {
         row.innerHTML = `
           <div class="item-title">${h.nombre}</div>
           <div class="muted">Si ${h.disparadorRutina}, entonces ${h.accion}</div>
-          <div class="muted">TMV: ${h.versionMinima || h.accion}</div>
+          <div class="muted">Tu mínimo: ${h.versionMinima || h.accion}</div>
         `;
         const acts = document.createElement('div');
         acts.className = 'actions';
@@ -1839,7 +1897,7 @@ function renderCierreTrimestre(root, ctx) {
         <span class="pill acc">${pm.porcentaje}%</span>
       </div>
       <div class="bar ${pm.porcentaje >= 100 ? 'ok' : ''}"><div class="bar-fill" style="width:${pm.porcentaje}%"></div></div>
-      <div class="muted">${metaSaliente.metricaNombre}: ${metaSaliente.valorActual}/${metaSaliente.valorObjetivo}</div>
+      <div class="muted">${metaSaliente.metricaNombre}: ${pm.valorActual}/${metaSaliente.valorObjetivo}</div>
     `;
     card.appendChild(resumen);
   } else {
@@ -1967,7 +2025,7 @@ function renderBloqueAdaptativo(ctx, metaId, semanaActual, incluirHistorial = fa
 
 function renderVistaResumen(root, ctx, estadoActual) {
   const plan = obtenerPlanActual(ctx.state);
-  const anio = progresoAnio(ctx.state.metas, ctx.state.pasosRuta, ctx.state.tareas);
+  const anio = progresoAnio(ctx.state.metas, ctx.state.pasosRuta, ctx.state.tareas, plan?.inicio || null);
   const semInfo = semanaDelTrimestre(new Date());
 
   const cardTop = document.createElement('article');
@@ -2038,9 +2096,9 @@ function renderVistaResumen(root, ctx, estadoActual) {
     cardM.className = 'row-card';
     cardM.style.marginBottom = '8px';
     cardM.innerHTML = `
-      <div class="section-head"><b>Q${m.trimestre || inferirTrimestre(m.fechaFin)} · ${m.titulo}</b><span class="pill">${pm.porcentaje}%</span></div>
+      <div class="section-head"><b>Q${m.trimestre || inferirTrimestre(m.fechaFin)} ${m.anio || ''} · ${m.titulo}</b><span class="pill">${pm.porcentaje}%</span></div>
       <div class="bar"><div class="bar-fill" style="width:${pm.porcentaje}%"></div></div>
-      <div class="muted">Métrica: ${m.valorActual}/${m.valorObjetivo} ${m.metricaNombre}</div>
+      <div class="muted">Métrica: ${pm.valorActual}/${m.valorObjetivo} ${m.metricaNombre}</div>
     `;
     root.appendChild(cardM);
   }

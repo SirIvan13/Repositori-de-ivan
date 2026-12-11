@@ -62,6 +62,12 @@ export function aplicarSyncYValidar(db, cambios = {}) {
   const porFecha = new Map();
   for (const t of tareas) {
     if (t.deleted) continue;
+    if (t.cantidad !== undefined && t.cantidad !== null) {
+      const c = Number(t.cantidad);
+      if (!Number.isFinite(c) || c < 1) {
+        return { ok: false, codigo: 'CANTIDAD_INVALIDA', error: 'La cantidad de la tarea debe ser >= 1.' };
+      }
+    }
     const checkSub = validarSubmetas(t.submetas);
     if (!checkSub.ok) {
       return { ok: false, codigo: checkSub.codigo, error: checkSub.error };
@@ -111,12 +117,14 @@ export function aplicarSyncYValidar(db, cambios = {}) {
   const porTrimestre = new Map();
   for (const m of metasActivas) {
     const t = m.trimestre || inferirTrimestre(m.fechaFin);
-    porTrimestre.set(t, (porTrimestre.get(t) || 0) + 1);
-    if (porTrimestre.get(t) > MAX_METAS_POR_TRIMESTRE) {
+    const a = Number(m.anio || (m.fechaFin ? m.fechaFin.slice(0, 4) : 0));
+    const claveT = a ? `${a}-Q${t}` : `Q${t}`;
+    porTrimestre.set(claveT, (porTrimestre.get(claveT) || 0) + 1);
+    if (porTrimestre.get(claveT) > MAX_METAS_POR_TRIMESTRE) {
       return {
         ok: false,
         codigo: 'LIMITE_METAS',
-        error: `RN003: Máximo ${MAX_METAS_POR_TRIMESTRE} meta activa en el trimestre ${t}.`,
+        error: `RN003: Máximo ${MAX_METAS_POR_TRIMESTRE} meta activa en el trimestre ${claveT}.`,
       };
     }
   }
@@ -155,6 +163,13 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     if (pa.deleted) continue;
     if (!Number.isFinite(Number(pa.anio))) {
       return { ok: false, codigo: 'PLAN_INVALIDO', error: 'PlanAnual requiere anio numérico.' };
+    }
+    if (pa.inicio && typeof pa.inicio === 'object') {
+      const ia = Number(pa.inicio.anio);
+      const it = Number(pa.inicio.trimestre);
+      if (!Number.isInteger(ia) || !Number.isInteger(it) || it < 1 || it > 4) {
+        return { ok: false, codigo: 'PLAN_INVALIDO', error: 'PlanAnual.inicio requiere anio y trimestre (1–4).' };
+      }
     }
     if (pa.evaluacionAreas && typeof pa.evaluacionAreas === 'object') {
       for (const val of Object.values(pa.evaluacionAreas)) {

@@ -7,6 +7,7 @@ import {
   crearHabito,
   estadoDia,
   estadoPlan,
+  estadoPretemporada,
   evaluarAdaptacion,
   eventosCelebracion,
   inferirTrimestre,
@@ -17,7 +18,9 @@ import {
   progresoPaso,
   progresoSemana,
   rachaFlexible,
+  registrarUnidadPaso,
   semanaDelTrimestre,
+  sugerirRocaHoy,
   trimestreDetallable,
 } from '/domain/reglas.js';
 import {
@@ -250,7 +253,7 @@ async function sincronizar() {
   const token = leerToken();
   actualizarVisibilidadToken();
   if (!token) {
-    setSyncEstado('falta token');
+    setSyncEstado('falta código');
     return;
   }
   if (!navigator.onLine) {
@@ -285,8 +288,8 @@ async function sincronizar() {
         body: JSON.stringify(bodyPush),
       });
       if (respPush.status === 401) {
-        setSyncEstado('token inválido');
-        mostrarErrorSync('Token de sincronización inválido (401).');
+        setSyncEstado('código inválido');
+        mostrarErrorSync('Código de sincronización inválido (401).');
         sincronizando = false;
         return;
       }
@@ -301,8 +304,8 @@ async function sincronizar() {
     } else {
       const respPull = await fetch(`/api/state?since=${state.lastSync}`, { headers });
       if (respPull.status === 401) {
-        setSyncEstado('token inválido');
-        mostrarErrorSync('Token de sincronización inválido (401).');
+        setSyncEstado('código inválido');
+        mostrarErrorSync('Código de sincronización inválido (401).');
         sincronizando = false;
         return;
       }
@@ -363,28 +366,28 @@ function mostrarVista(nombre) {
       : 'view-slide-right'
     : '';
 
-  const aplicar = () => {
-    vistaActual = nombre;
-    for (const [k, sec] of Object.entries(vistas)) {
-      sec.classList.toggle('hidden', k !== nombre);
-      sec.classList.remove('view-slide-left', 'view-slide-right');
-      if (k === nombre && dir && !esMovimientoReducido()) {
-        sec.classList.add(dir);
-      }
-    }
-    for (const [k, btn] of Object.entries(tabs)) {
-      btn.classList.toggle('active', k === nombre);
-    }
-    tituloVista.textContent = titulos[nombre] || 'Hoy';
-    btnFab.classList.toggle('hidden', nombre === 'ajustes');
-    render();
-  };
-
-  if (typeof document.startViewTransition === 'function' && !esMovimientoReducido() && vistaActual !== nombre) {
-    document.startViewTransition(aplicar);
-  } else {
-    aplicar();
+  if (typeof inlineInbox !== 'undefined' && inlineInbox) {
+    inlineInbox.classList.add('hidden');
+    btnFab?.classList.remove('open');
   }
+
+  vistaActual = nombre;
+  for (const [k, sec] of Object.entries(vistas)) {
+    sec.classList.toggle('hidden', k !== nombre);
+    sec.classList.remove('view-slide-left', 'view-slide-right');
+    if (k === nombre && dir && !esMovimientoReducido()) {
+      sec.classList.add(dir);
+    }
+  }
+  for (const [k, btn] of Object.entries(tabs)) {
+    btn.classList.toggle('active', k === nombre);
+  }
+  const tit = titulos[nombre] || 'Hoy';
+  tituloVista.textContent = tit;
+  document.title = `Planificador 12S — ${tit}`;
+  btnFab.classList.toggle('hidden', nombre === 'ajustes');
+  btnFab.classList.remove('fab-hidden');
+  render();
 }
 
 for (const [k, btn] of Object.entries(tabs)) {
@@ -505,18 +508,19 @@ function renderProgreso(cumplimiento) {
 
   if (cumplimiento.porcentaje === null) {
     ringFg.style.strokeDashoffset = String(RING_CIRCUMFERENCE);
+    ringFg.classList.remove('completo');
     ringText.textContent = '—';
-    progPrincipal.textContent = '—';
-    progDesglose.textContent = 'Sin tareas ni hábitos hoy';
+    progPrincipal.textContent = 'Sin actividad hoy';
+    progDesglose.textContent = 'Sumá una tarea o marcá tu mínimo';
     card?.classList.remove('completo');
     ultimoPctMostrado = null;
   } else {
     const offset = RING_CIRCUMFERENCE * (1 - cumplimiento.porcentaje / 100);
     ringFg.style.strokeDashoffset = String(offset.toFixed(2));
+    ringFg.classList.toggle('completo', cumplimiento.porcentaje === 100);
     ringText.textContent = `${cumplimiento.porcentaje}%`;
-    const desde = ultimoPctMostrado === null ? 0 : ultimoPctMostrado;
-    animarNumero(progPrincipal, desde, cumplimiento.porcentaje, 420, '%');
     ultimoPctMostrado = cumplimiento.porcentaje;
+    progPrincipal.textContent = cumplimiento.porcentaje === 100 ? '¡Día completo!' : 'Progreso de hoy';
     progDesglose.textContent = `Tareas ${cumplimiento.tareasHechas}/${cumplimiento.tareasPlanificadas} · Hábitos ${cumplimiento.habitosHechos}/${cumplimiento.habitosPlanificados}`;
     card?.classList.toggle('completo', cumplimiento.porcentaje === 100);
   }
@@ -549,23 +553,51 @@ function toggleAcordeon(key) {
 
 function obtenerMetaYCaminoActual() {
   const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
-  const trimDet = trimestreDetallable();
+  const plan = state.planesAnuales.find((p) => !p.deleted) || null;
+  const pre = estadoPretemporada(plan, new Date());
+  const semInfo = semanaDelTrimestre(new Date());
+
+  const trimObjetivo = pre.enPretemporada ? pre.inicio : trimestreDetallable(new Date());
   const metaActual =
-    metasActivas.find((m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === trimDet.trimestre) ||
+    metasActivas.find((m) => {
+      const mT = m.trimestre || inferirTrimestre(m.fechaFin);
+      const mA = Number(m.anio || (m.fechaFin ? m.fechaFin.slice(0, 4) : trimObjetivo.anio));
+      return mT === trimObjetivo.trimestre && mA === trimObjetivo.anio;
+    }) ||
+    metasActivas.find((m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === trimObjetivo.trimestre) ||
     metasActivas[0] ||
     null;
-  const semInfo = semanaDelTrimestre(new Date());
-  if (!metaActual) return { meta: null, paso: null, semana: semInfo.semana, esRevision: semInfo.esRevision };
+
+  if (!metaActual) {
+    return {
+      meta: null,
+      paso: null,
+      semana: semInfo.semana,
+      esRevision: semInfo.esRevision,
+      pretemporada: pre,
+    };
+  }
 
   const pasosMeta = state.pasosRuta.filter(
     (p) => !p.deleted && p.tipo !== 'evento' && p.estado !== 'movido' && p.metaId === metaActual.id
   );
-  const paso =
-    pasosMeta.find((p) => Number(p.semana) === semInfo.semana && p.estado === 'pendiente') ||
-    pasosMeta.find((p) => Number(p.semana) === semInfo.semana) ||
-    pasosMeta.find((p) => p.estado === 'pendiente') ||
-    null;
-  return { meta: metaActual, paso, semana: semInfo.semana, esRevision: semInfo.esRevision };
+  const paso = pre.enPretemporada
+    ? pasosMeta.find((p) => Number(p.semana) === 1 && p.estado === 'pendiente') ||
+      pasosMeta.find((p) => p.estado === 'pendiente') ||
+      pasosMeta[0] ||
+      null
+    : pasosMeta.find((p) => Number(p.semana) === semInfo.semana && p.estado === 'pendiente') ||
+      pasosMeta.find((p) => Number(p.semana) === semInfo.semana) ||
+      pasosMeta.find((p) => p.estado === 'pendiente') ||
+      null;
+
+  return {
+    meta: metaActual,
+    paso,
+    semana: pre.enPretemporada ? 1 : semInfo.semana,
+    esRevision: pre.enPretemporada ? false : semInfo.esRevision,
+    pretemporada: pre,
+  };
 }
 
 function aceptarODescartarPropuesta(propuesta, aceptada, metaId, semanaActual) {
@@ -615,8 +647,9 @@ function aceptarODescartarPropuesta(propuesta, aceptada, metaId, semanaActual) {
   return res;
 }
 
-function obtenerPropuestasHoy(semanaActual) {
+function obtenerPropuestasHoy(semanaActual, enPretemporada = false) {
   const ahora = new Date();
+  const plan = state.planesAnuales.find((p) => !p.deleted) || null;
   const progSem = progresoSemana({
     semana: semanaActual,
     pasos: state.pasosRuta,
@@ -630,6 +663,9 @@ function obtenerPropuestasHoy(semanaActual) {
     progresoSemanaActual: progSem.porcentaje,
     pasos: state.pasosRuta,
     cierresSemanales: state.cierresSemanales,
+    planCreadoEn: plan?.creadoEn || plan?.updatedAt || null,
+    enPretemporada,
+    trimestreIniciado: !enPretemporada,
   });
   const resueltas = new Set(
     state.historialAjustes
@@ -639,9 +675,9 @@ function obtenerPropuestasHoy(semanaActual) {
   return propuestas.filter((p) => !resueltas.has(p.id));
 }
 
-function renderPropuestaHoy(metaId, semanaActual) {
+function renderPropuestaHoy(metaId, semanaActual, enPretemporada = false) {
   const box = document.getElementById('hoy-propuesta');
-  const pendiente = obtenerPropuestasHoy(semanaActual)[0] || null;
+  const pendiente = obtenerPropuestasHoy(semanaActual, enPretemporada)[0] || null;
   if (!pendiente) {
     box.classList.add('hidden');
     return;
@@ -655,7 +691,7 @@ function renderPropuestaHoy(metaId, semanaActual) {
     aceptarODescartarPropuesta(pendiente, false, metaId, semanaActual);
 }
 
-function renderCaminoHoy(meta, paso, semana, esRevision) {
+function renderCaminoHoy(meta, paso, semana, esRevision, pretemporada = null) {
   const cont = document.getElementById('hoy-camino');
   cont.innerHTML = '';
   const row = document.createElement('div');
@@ -680,7 +716,9 @@ function renderCaminoHoy(meta, paso, semana, esRevision) {
   } else if (!meta || !paso) {
     const title = document.createElement('div');
     title.className = 'muted';
-    title.textContent = meta
+    title.textContent = pretemporada?.etiqueta
+      ? pretemporada.etiqueta
+      : meta
       ? `Meta "${meta.titulo}" · Semana ${semana}/12 sin paso activo.`
       : 'Sin meta trimestral ni ruta activa todavía.';
     text.appendChild(title);
@@ -693,12 +731,32 @@ function renderCaminoHoy(meta, paso, semana, esRevision) {
     const title = document.createElement('div');
     title.className = 'item-title';
     const varianteTxt = paso.variante ? ` (${paso.variante})` : '';
-    title.textContent = `Semana ${paso.semana} · ${paso.titulo}${varianteTxt}`;
+    const prefijo = pretemporada?.enPretemporada ? 'Pretemporada · ' : `Semana ${paso.semana} · `;
+    title.textContent = `${prefijo}${paso.titulo}${varianteTxt}`;
     const sub = document.createElement('div');
     sub.className = 'habito-regla';
     sub.textContent = `${meta.titulo} · ${prog.hechas}/${prog.total} (${prog.porcentaje}%)`;
     text.append(title, sub);
-    row.append(ico, text);
+    if (pretemporada?.etiqueta) {
+      const tagPre = document.createElement('div');
+      tagPre.className = 'muted';
+      tagPre.textContent = pretemporada.etiqueta;
+      text.appendChild(tagPre);
+    }
+
+    const unidadBtn = paso.unidad && paso.unidad !== 'tarea' ? paso.unidad : 'avance';
+    const btnMas1 = document.createElement('button');
+    btnMas1.type = 'button';
+    btnMas1.className = 'primary';
+    btnMas1.textContent = `+1 ${unidadBtn}`;
+    btnMas1.addEventListener('click', () => {
+      const antes = capturarSnapshotHoy();
+      const act = registrarUnidadPaso(paso, 1);
+      animarCheck(btnMas1, true);
+      guardarEnColeccion('pasosRuta', act);
+      reaccionarCelebracion(antes);
+    });
+    row.append(ico, text, btnMas1);
   }
   cont.appendChild(row);
 }
@@ -758,8 +816,14 @@ function renderTarjetaTarea(t, tareasHoy, esDiaDificil, mostrarTagTMV) {
   if (mostrarTagTMV && esDiaDificil && t.esHighlight) {
     const tmvTag = document.createElement('div');
     tmvTag.className = 'habito-regla';
-    tmvTag.textContent = 'Regla 5 min (TMV)';
+    tmvTag.textContent = 'Tu mínimo (5 min)';
     textCol.appendChild(tmvTag);
+  }
+  if ((Number(t.cantidad) || 1) > 1) {
+    const cTag = document.createElement('div');
+    cTag.className = 'muted';
+    cTag.textContent = `Suma ${Number(t.cantidad)} unidades al completar`;
+    textCol.appendChild(cTag);
   }
 
   const metaAsociada = t.metaId
@@ -810,7 +874,7 @@ function renderTarjetaTarea(t, tareasHoy, esDiaDificil, mostrarTagTMV) {
     actions.className = 'actions';
     actions.append(
       crearBotonSimple('No hecha', () => actualizarEstadoTarea(t.id, t.estado === 'no_hecha' ? 'pendiente' : 'no_hecha'), t.estado === 'no_hecha' ? 'miss-active' : ''),
-      crearBotonSimple('Highlight', () => aplicarCambioTareas(marcarHighlight(tareasHoy, t.id)), t.esHighlight ? 'star-active' : ''),
+      crearBotonSimple('Hacer Roca', () => aplicarCambioTareas(marcarHighlight(tareasHoy, t.id)), t.esHighlight ? 'star-active' : ''),
       crearBotonSimple('Editar', () => {
         abrirBottomSheet({
           titulo: 'Editar tarea',
@@ -859,7 +923,10 @@ function render() {
   const hoy = fechaHoy();
   const { etiqueta } = aplicarOrdenHoy();
   const semInfo = semanaDelTrimestre(new Date());
-  document.getElementById('fecha-hoy').textContent = `${hoy} · ${etiqueta} · S${semInfo.semana} Q${semInfo.trimestre}`;
+  const { meta, paso, semana, esRevision, pretemporada } = obtenerMetaYCaminoActual();
+  document.getElementById('fecha-hoy').textContent = pretemporada?.etiqueta
+    ? `${hoy} · ${pretemporada.etiqueta}`
+    : `${hoy} · ${etiqueta} · Sem ${semInfo.semana}`;
 
   if (vistaActual === 'hoy') {
     const tareasHoy = obtenerTareasDelDia(hoy);
@@ -872,9 +939,8 @@ function render() {
     const cumplimiento = calcularCumplimiento({ tareas: tareasHoy, habitos: habitosHoy });
     renderProgreso(cumplimiento);
 
-    const { meta, paso, semana, esRevision } = obtenerMetaYCaminoActual();
-    renderPropuestaHoy(meta?.id || null, semana);
-    renderCaminoHoy(meta, paso, semana, esRevision);
+    renderPropuestaHoy(meta?.id || null, semana, Boolean(pretemporada?.enPretemporada));
+    renderCaminoHoy(meta, paso, semana, esRevision, pretemporada);
 
     const activas = obtenerTareasActivas(tareasHoy);
     const noHacer = tareasHoy.filter((t) => t.estado === 'no_hacer');
@@ -890,7 +956,9 @@ function render() {
       celebrando: mascotaCelebrando || cumplimiento.porcentaje === 100,
     });
     const fraseMascota = esDiaDificil
-      ? 'Día difícil: con tu mínimo alcanza.'
+      ? 'Día difícil: con tu mínimo alcanza (la versión más chica que igual cuenta).'
+      : pretemporada?.etiqueta
+      ? `${pretemporada.etiqueta}. Podés ir preparando tu base.`
       : rocaTask && rocaTask.estado !== 'hecha'
       ? `Hoy toca: ${rocaTask.titulo}`
       : cumplimiento.porcentaje === 100
@@ -907,22 +975,61 @@ function render() {
     const listaRoca = document.getElementById('lista-roca');
     listaRoca.innerHTML = '';
     if (!rocaTask) {
+      const sug = sugerirRocaHoy({ paso, tareas: state.tareas, diaSemana: new Date().getDay() });
       const emptyHl = document.createElement('article');
       emptyHl.className = 'row-card highlight-row';
-      const btnHl = document.createElement('button');
-      btnHl.type = 'button';
-      btnHl.className = 'secondary';
-      btnHl.style.width = '100%';
-      btnHl.textContent = '+ Definir Highlight';
-      btnHl.addEventListener('click', () => {
-        if (activas.length > 0) {
-          expandedRowKey = `t:${activas[0].id}`;
-          render();
-        } else {
-          abrirNuevaTareaInline();
-        }
-      });
-      emptyHl.appendChild(btnHl);
+      if (sug) {
+        emptyHl.innerHTML = `
+          <div class="section-head" style="margin-bottom:4px;">
+            <b>Roca sugerida: ${sug.titulo}</b>
+            <span class="pill acc">${sug.restante} en ${sug.diasRestantes}d</span>
+          </div>
+          <div class="muted">Según lo que falta de "${paso.titulo}" esta semana.</div>
+        `;
+        const actsSug = document.createElement('div');
+        actsSug.className = 'actions';
+        const btnUsar = document.createElement('button');
+        btnUsar.type = 'button';
+        btnUsar.className = 'primary';
+        btnUsar.textContent = `Usar como Roca: ${sug.titulo}`;
+        btnUsar.addEventListener('click', () => {
+          const r = agregarTareaDiaria(obtenerTareasDelDia(), {
+            titulo: sug.titulo,
+            cantidad: sug.cantidad,
+            esHighlight: true,
+            metaId: sug.metaId,
+            pasoId: sug.pasoId,
+          });
+          if (r.ok) guardarEnColeccion('tareas', { ...r.tarea, fecha: fechaHoy() });
+        });
+        actsSug.append(
+          btnUsar,
+          crearBotonSimple('Elegir otra', () => {
+            if (activas.length > 0) {
+              expandedRowKey = `t:${activas[0].id}`;
+              render();
+            } else {
+              abrirNuevaTareaInline();
+            }
+          })
+        );
+        emptyHl.appendChild(actsSug);
+      } else {
+        const btnHl = document.createElement('button');
+        btnHl.type = 'button';
+        btnHl.className = 'secondary';
+        btnHl.style.width = '100%';
+        btnHl.textContent = '+ Elegir Roca de hoy';
+        btnHl.addEventListener('click', () => {
+          if (activas.length > 0) {
+            expandedRowKey = `t:${activas[0].id}`;
+            render();
+          } else {
+            abrirNuevaTareaInline();
+          }
+        });
+        emptyHl.appendChild(btnHl);
+      }
       listaRoca.appendChild(emptyHl);
     } else {
       listaRoca.appendChild(renderTarjetaTarea(rocaTask, tareasHoy, esDiaDificil, true));
@@ -934,7 +1041,7 @@ function render() {
       const emptyT = document.createElement('div');
       emptyT.className = 'muted';
       emptyT.textContent = esDiaDificil
-        ? 'Modo Día Difícil activo: enfócate solo en la Roca y tus TMV.'
+        ? 'Modo Día Difícil activo: enfócate solo en la Roca y tu mínimo.'
         : 'Sin tareas adicionales en el bloque tarde.';
       listaTareas.appendChild(emptyT);
     } else {
@@ -947,8 +1054,8 @@ function render() {
     const pendientesHoy = activas.filter((t) => t.estado === 'pendiente').length + habitosHoy.filter((h) => h.estadoHoy === 'pendiente').length;
     document.getElementById('hoy-cierre-resumen').textContent =
       pendientesHoy === 0
-        ? 'Día completo al día. Puedes revisar tu avance.'
-        : `Quedan ${pendientesHoy} acciones pendientes por marcar o completar en TMV.`;
+        ? 'Día completo al día. Podés revisar tu avance.'
+        : `Quedan ${pendientesHoy} acciones pendientes por marcar o completar en Tu mínimo.`;
 
     // Racha flexible (RN006) con llama y escudo
     const rachaInfo = rachaFlexible(state.registrosDias.filter((r) => !r.deleted));
@@ -1016,7 +1123,7 @@ function render() {
         const regla = document.createElement('div');
         regla.className = 'habito-regla';
         regla.textContent = (esDiaDificil || esOtroTrim)
-          ? `TMV: ${h.versionMinima || h.accion}`
+          ? `Tu mínimo: ${h.versionMinima || h.accion}`
           : h.reglaSiEntonces;
 
         textCol.append(title, regla);
@@ -1039,7 +1146,7 @@ function render() {
           drawer.className = 'row-drawer';
           const previo = document.createElement('div');
           previo.className = 'habito-previo';
-          previo.textContent = `${h.reglaSiEntonces} · Previo: ${h.habitoPrevio} · TMV: ${h.versionMinima || h.accion}`;
+          previo.textContent = `${h.reglaSiEntonces} · Previo: ${h.habitoPrevio} · Tu mínimo (versión más chica para días difíciles): ${h.versionMinima || h.accion}`;
           const actions = document.createElement('div');
           actions.className = 'actions';
           actions.append(
@@ -1088,12 +1195,18 @@ function render() {
   if (vistaActual === 'trimestre') renderTrimestre(ctx);
   if (vistaActual === 'anio') renderAnio(ctx);
 
+  // B1: animar solo transform con fill:'none' (nunca dejar contenido en opacity: 0)
   if (!esMovimientoReducido()) {
     const visibleSec = vistas[vistaActual];
     if (visibleSec) {
       visibleSec.querySelectorAll('.card, .row-card').forEach((el, idx) => {
-        el.style.setProperty('--stagger-i', String(Math.min(idx, 8)));
-        el.classList.add('stagger-in');
+        el.style.opacity = '1';
+        if (typeof el.animate === 'function' && idx < 6) {
+          el.animate(
+            [{ transform: 'translateY(6px)' }, { transform: 'translateY(0)' }],
+            { duration: 180, delay: idx * 30, fill: 'none', easing: 'ease-out' }
+          );
+        }
       });
     }
   }
@@ -1105,7 +1218,7 @@ async function pedirSugerenciaIA(accion, datos = {}) {
     return {
       ok: false,
       fallback: true,
-      error: 'Configura tu SYNC_TOKEN en Ajustes para usar sugerencias opcionales de IA.',
+      error: 'Configurá tu Código de sincronización en Ajustes para usar sugerencias opcionales de IA.',
     };
   }
   try {
@@ -1118,7 +1231,7 @@ async function pedirSugerenciaIA(accion, datos = {}) {
       body: JSON.stringify({ accion, datos }),
     });
     if (resp.status === 401) {
-      return { ok: false, fallback: true, error: 'Token inválido para IA; continúa con reglas locales.' };
+      return { ok: false, fallback: true, error: 'Código inválido para IA; continúa con reglas locales.' };
     }
     const data = await resp.json();
     return data;
@@ -1263,31 +1376,91 @@ function reaccionarCelebracion(antes, fecha = fechaHoy()) {
   }
 }
 
+function sincronizarRegistroDia(fecha = fechaHoy()) {
+  const tareasDia = obtenerTareasDelDia(fecha);
+  const habitosDia = obtenerHabitosDelDia(fecha);
+  const prev = state.registrosDias.find((r) => !r.deleted && r.fecha === fecha) || null;
+  const est = estadoDia({
+    fecha,
+    hoy: fechaHoy(),
+    tareasDia,
+    habitosDia,
+    registroDia: prev,
+  });
+  const ahora = Date.now();
+  const nuevoReg = {
+    id: prev?.id || fecha,
+    fecha,
+    estado: est,
+    diaDificil: Boolean(prev?.diaDificil),
+    updatedAt: ahora,
+    deleted: false,
+  };
+  state.registrosDias = mergeLWWLocal(state.registrosDias, [nuevoReg]);
+  state.pendientes.registrosDias[nuevoReg.id] = nuevoReg;
+}
+
 function actualizarEstadoTarea(id, nuevoEstado, fecha = fechaHoy()) {
   const antes = capturarSnapshotHoy(fecha);
   const tareasDia = obtenerTareasDelDia(fecha);
   const r = cambiarEstadoTarea(tareasDia, id, nuevoEstado);
-  aplicarCambioTareas(r, fecha);
+  if (r.ok) {
+    const prevMap = new Map(tareasDia.map((t) => [t.id, t]));
+    const now = Date.now();
+    const cambiadas = [];
+    for (const t of r.tareas) {
+      const p = prevMap.get(t.id);
+      if (!p || p.estado !== t.estado || p.esHighlight !== t.esHighlight || p.titulo !== t.titulo) {
+        cambiadas.push({ ...t, fecha: t.fecha || fecha, updatedAt: now, deleted: false });
+      }
+    }
+    if (cambiadas.length > 0) {
+      state.tareas = mergeLWWLocal(state.tareas, cambiadas);
+      for (const c of cambiadas) state.pendientes.tareas[c.id] = c;
+    }
+  }
+  sincronizarRegistroDia(fecha);
+  guardarEstado();
+  render();
   reaccionarCelebracion(antes, fecha);
+  sincronizar();
 }
 
 function actualizarEstadoHabito(id, nuevoEstado, fecha = fechaHoy()) {
   const antes = capturarSnapshotHoy(fecha);
   const existente = state.registrosHabitos.find((r) => r.habitoId === id && r.fecha === fecha);
-  guardarEnColeccion('registrosHabitos', {
+  const now = Date.now();
+  const reg = {
     id: existente?.id || `${id}_${fecha}`,
     habitoId: id,
     fecha,
     estado: nuevoEstado,
-  });
+    updatedAt: now,
+    deleted: false,
+  };
+  state.registrosHabitos = mergeLWWLocal(state.registrosHabitos, [reg]);
+  state.pendientes.registrosHabitos[reg.id] = reg;
+  sincronizarRegistroDia(fecha);
+  guardarEstado();
+  render();
   reaccionarCelebracion(antes, fecha);
+  sincronizar();
 }
 
-// Alta de tarea
+// Alta de tarea con cantidad
 const formTarea = document.getElementById('form-tarea');
 const inputTarea = document.getElementById('input-tarea');
+const inputTareaCant = document.getElementById('input-tarea-cantidad');
 const tareaMsg = document.getElementById('tarea-msg');
 const btnForzarNoHacer = document.getElementById('btn-forzar-no-hacer');
+
+inputTarea?.addEventListener('input', () => {
+  const m = inputTarea.value.match(/\b(\d+)\b/);
+  if (m && inputTareaCant) {
+    const n = Number(m[1]);
+    if (n >= 1 && n <= 99) inputTareaCant.value = String(n);
+  }
+});
 
 formTarea.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1295,10 +1468,11 @@ formTarea.addEventListener('submit', (e) => {
   btnForzarNoHacer.classList.add('hidden');
 
   const titulo = inputTarea.value;
+  const cantidad = Math.max(1, Number(inputTareaCant?.value) || 1);
   const metaId = document.getElementById('select-meta-tarea').value || null;
   const pasoId = document.getElementById('select-paso-tarea').value || null;
   const esPrimera = obtenerTareasActivas(obtenerTareasDelDia()).length === 0;
-  const r = agregarTareaDiaria(obtenerTareasDelDia(), { titulo, metaId, pasoId, esHighlight: esPrimera });
+  const r = agregarTareaDiaria(obtenerTareasDelDia(), { titulo, cantidad, metaId, pasoId, esHighlight: esPrimera });
   if (!r.ok) {
     tareaMsg.textContent = r.error;
     if (r.codigo === 'LIMITE_TAREAS') {
@@ -1308,6 +1482,7 @@ formTarea.addEventListener('submit', (e) => {
     return;
   }
   inputTarea.value = '';
+  if (inputTareaCant) inputTareaCant.value = '1';
   document.getElementById('inline-nueva-tarea').classList.add('hidden');
   guardarEnColeccion('tareas', { ...r.tarea, fecha: fechaHoy() });
 });
@@ -1504,6 +1679,18 @@ if (mainEl) {
     }
   }, { passive: true });
 }
+
+let ultimoScrollY = 0;
+window.addEventListener('scroll', () => {
+  const y = window.scrollY || 0;
+  const inboxAbierto = !inlineInbox.classList.contains('hidden');
+  if (y > ultimoScrollY && y > 48 && !inboxAbierto) {
+    btnFab.classList.add('fab-hidden');
+  } else if (y < ultimoScrollY || y <= 48) {
+    btnFab.classList.remove('fab-hidden');
+  }
+  ultimoScrollY = y;
+}, { passive: true });
 
 mostrarVista('hoy');
 actualizarEstadoRed();

@@ -64,7 +64,7 @@ body {
   max-width: 480px;
   margin-inline: auto;
   overflow-x: hidden;
-  padding: 16px 16px calc(152px + env(safe-area-inset-bottom));
+  padding: 16px 16px calc(168px + env(safe-area-inset-bottom));
   font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.5;
@@ -248,7 +248,11 @@ h2 {
   stroke: var(--accent);
   stroke-width: 7;
   stroke-linecap: round;
-  transition: stroke-dashoffset 300ms ease;
+  transition: stroke-dashoffset 300ms ease, stroke 200ms ease;
+}
+
+.ring-fg.completo {
+  stroke: var(--done);
 }
 
 .ring-text {
@@ -320,6 +324,7 @@ h2 {
 
 .section-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
@@ -693,11 +698,17 @@ form.stack,
   align-items: center;
   justify-content: center;
   z-index: 20;
-  transition: transform 220ms cubic-bezier(.34, 1.56, .64, 1);
+  transition: transform 220ms cubic-bezier(.34, 1.56, .64, 1), opacity 180ms ease;
 }
 
 .fab-add.open {
   transform: rotate(45deg);
+}
+
+.fab-add.fab-hidden {
+  transform: translateY(104px);
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Toast Deshacer (4s) */
@@ -1156,32 +1167,27 @@ body.reduced-motion .route-step.now .step-badge {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* B1: nunca dejar contenido en opacity: 0 */
 .stagger-in {
-  animation: cardEnter 240ms cubic-bezier(.22, .61, .36, 1) both;
-  animation-delay: calc(var(--stagger-i, 0) * 40ms);
-}
-
-@keyframes cardEnter {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  opacity: 1;
 }
 
 .view-slide-left {
-  animation: slideInLeft 240ms cubic-bezier(.22, .61, .36, 1);
+  animation: slideInLeft 220ms cubic-bezier(.22, .61, .36, 1);
 }
 
 .view-slide-right {
-  animation: slideInRight 240ms cubic-bezier(.22, .61, .36, 1);
+  animation: slideInRight 220ms cubic-bezier(.22, .61, .36, 1);
 }
 
 @keyframes slideInLeft {
-  from { opacity: 0; transform: translateX(18px); }
-  to { opacity: 1; transform: translateX(0); }
+  from { transform: translateX(16px); }
+  to { transform: translateX(0); }
 }
 
 @keyframes slideInRight {
-  from { opacity: 0; transform: translateX(-18px); }
-  to { opacity: 1; transform: translateX(0); }
+  from { transform: translateX(-16px); }
+  to { transform: translateX(0); }
 }
 
 .fx-particle,
@@ -1213,20 +1219,85 @@ body.reduced-motion .route-step.now .step-badge {
   z-index: 55;
 }
 
-/* Ruta en zigzag tipo Duolingo */
+/* B7: Ruta en zigzag tipo Duolingo con nodos 56px y camino SVG */
 .route-zigzag {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  padding: 8px 0;
 }
 
-.route-zigzag .route-step.zz-left {
-  transform: translateX(-8px);
+.zigzag-connector {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
 }
 
-.route-zigzag .route-step.zz-right {
-  transform: translateX(8px);
+.route-zigzag-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
+
+.duolingo-node-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: transform 180ms ease;
+}
+
+.duolingo-node {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 999px;
+  border: 3px solid var(--border);
+  border-bottom: 5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 800;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--card-shadow);
+}
+
+.duolingo-node.done {
+  background: var(--done);
+  border-color: var(--done-dark);
+  color: var(--done-text);
+}
+
+.duolingo-node.now {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+  color: var(--text-inverse);
+  animation: nodePulse 1.8s ease-in-out infinite;
+}
+
+.duolingo-node.moved {
+  border-style: dashed;
+}
+
+.zz-s0 { transform: translateX(0); }
+.zz-s1 { transform: translateX(48px); }
+.zz-s2 { transform: translateX(68px); }
+.zz-s3 { transform: translateX(48px); }
+.zz-s4 { transform: translateX(0); }
+.zz-s5 { transform: translateX(-48px); }
+.zz-s6 { transform: translateX(-68px); }
+.zz-s7 { transform: translateX(-48px); }
 
 .route-step.now .step-badge {
   animation: nodePulse 1.8s ease-in-out infinite;
@@ -1234,7 +1305,53 @@ body.reduced-motion .route-step.now .step-badge {
 
 @keyframes nodePulse {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.1); }
+  50% { transform: scale(1.09); }
+}
+
+/* B6: Deslizadores estilizados */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-height: 44px;
+  background: transparent;
+  padding: 0;
+  border: none;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  margin-top: -9px;
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
 }
 
 /* Chips y tarjetas seleccionables para asistente §2 */
@@ -1292,11 +1409,24 @@ body.reduced-motion .route-step.now .step-badge {
 .chain-link {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
-  padding: 4px 12px;
+  padding: 4px 8px;
   color: var(--muted);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
+}
+
+.chain-link-lbl {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.actions-nowrap {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .goal-badge {
@@ -1365,7 +1495,11 @@ body.reduced-motion .route-step.now .step-badge {
 }
 
 @media (max-width: 360px) {
-  .route-zigzag .route-step.zz-left { transform: translateX(-4px); }
-  .route-zigzag .route-step.zz-right { transform: translateX(4px); }
+  .progress-block { align-items: stretch; }
+  .btn-tmv { width: 100%; justify-content: center; }
+  .zz-s1, .zz-s3 { transform: translateX(30px); }
+  .zz-s2 { transform: translateX(44px); }
+  .zz-s5, .zz-s7 { transform: translateX(-30px); }
+  .zz-s6 { transform: translateX(-44px); }
   .template-grid { grid-template-columns: 1fr; }
 }

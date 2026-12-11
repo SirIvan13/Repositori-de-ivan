@@ -20,7 +20,7 @@
       <span id="badge-offline" class="badge-offline hidden">Sin conexión</span>
       <button id="tab-ajustes" class="icon-btn" type="button" aria-label="Ajustes">
         <span id="ico-ajustes"></span>
-        <span id="ajustes-dot" class="nav-dot hidden" aria-label="Falta token"></span>
+        <span id="ajustes-dot" class="nav-dot hidden" aria-label="Falta código"></span>
       </button>
     </div>
   </header>
@@ -37,7 +37,7 @@
         <button id="btn-cerrar-inbox" class="btn-sm" type="button">Cerrar</button>
       </div>
       <form id="form-inbox" class="row-form">
-        <input id="input-inbox" type="text" aria-label="Idea o pendiente para Inbox" placeholder="Anota pendiente para procesar el domingo..." maxlength="160" />
+        <input id="input-inbox" type="text" aria-label="Idea o pendiente para Inbox" placeholder="Anotá algo…" maxlength="160" />
         <button class="primary" type="submit">Guardar</button>
       </form>
       <div id="inbox-msg" class="msg"></div>
@@ -51,17 +51,6 @@
       <div id="celebracion-banner" class="celebracion-banner hidden" role="status" aria-live="polite"></div>
       <div id="hoy-mascota"></div>
 
-      <article id="hoy-propuesta" class="card propuesta-enter hidden" aria-label="Propuesta adaptativa">
-        <div class="section-head">
-          <h2 id="propuesta-titulo" class="section-label">Sugerencia</h2>
-        </div>
-        <div id="propuesta-desc" class="muted" style="margin-bottom:8px;"></div>
-        <div class="actions">
-          <button id="btn-aceptar-propuesta" class="primary" type="button">Aceptar</button>
-          <button id="btn-descartar-propuesta" class="secondary" type="button">Descartar</button>
-        </div>
-      </article>
-
       <article id="hoy-progress-card" class="progress-block" aria-label="Progreso del día">
         <div class="ring-wrap">
           <svg class="ring-svg" width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
@@ -71,7 +60,7 @@
           <span id="ring-text" class="ring-text">—</span>
         </div>
         <div class="progress-meta">
-          <div id="prog-principal" class="stat-giant">—</div>
+          <div id="prog-principal" class="item-title">Sin actividad</div>
           <div id="prog-desglose" class="muted"></div>
         </div>
         <button id="btn-dia-dificil" class="btn-tmv" type="button" aria-pressed="false">
@@ -93,7 +82,8 @@
           <div id="inline-nueva-tarea" class="row-card hidden" style="margin-bottom:8px;">
             <form id="form-tarea" class="stack" style="margin-top:0;">
               <div class="row-form" style="margin-top:0;">
-                <input id="input-tarea" type="text" aria-label="Nueva tarea para hoy" placeholder="Nueva tarea..." maxlength="120" />
+                <input id="input-tarea" type="text" aria-label="Nueva tarea para hoy" placeholder="Nueva tarea (ej. Enviar 4 CV)..." maxlength="120" />
+                <input id="input-tarea-cantidad" type="number" min="1" value="1" aria-label="Cantidad de unidades" title="Unidades" style="max-width:76px;flex:0 0 76px;" />
                 <button class="primary" type="submit">Agregar</button>
               </div>
               <select id="select-meta-tarea" class="hidden" aria-label="Meta asociada"></select>
@@ -109,6 +99,17 @@
           </div>
 
           <div id="lista-roca" class="cards-stack"></div>
+
+          <article id="hoy-propuesta" class="card propuesta-enter hidden" aria-label="Propuesta adaptativa" style="margin-top:12px;">
+            <div class="section-head">
+              <h2 id="propuesta-titulo" class="section-label">Sugerencia</h2>
+            </div>
+            <div id="propuesta-desc" class="muted" style="margin-bottom:8px;"></div>
+            <div class="actions">
+              <button id="btn-aceptar-propuesta" class="primary" type="button">Aceptar</button>
+              <button id="btn-descartar-propuesta" class="secondary" type="button">Descartar</button>
+            </div>
+          </article>
         </section>
 
         <section id="sec-camino" data-sec="camino" class="section-block" aria-label="Camino actual">
@@ -141,7 +142,7 @@
                 <input id="hab-previo" type="text" aria-label="Hábito previo" placeholder="Hábito previo (ej. Dejar botella preparada)" />
                 <input id="hab-disparador" type="text" aria-label="Rutina disparadora" placeholder="Si [rutina existente] (ej. termino de desayunar)" />
                 <input id="hab-accion" type="text" aria-label="Acción del hábito" placeholder="entonces [acción] (ej. tomo un vaso de agua)" />
-                <input id="hab-tmv" type="text" aria-label="Versión mínima TMV" placeholder="Versión mínima (TMV, ej. 1 sorbo de agua)" />
+                <input id="hab-tmv" type="text" aria-label="Tu mínimo en un día difícil" placeholder="Tu mínimo (la versión más chica que igual cuenta)" />
                 <select id="hab-meta" class="hidden" aria-label="Meta asociada al hábito"></select>
                 <button class="primary" type="submit">Guardar hábito</button>
               </form>
@@ -192,19 +193,19 @@
           <span id="sync-estado" class="muted">local</span>
         </div>
         <div id="token-aviso-ajustes" class="muted hidden" style="margin-bottom:8px;">
-          Falta el token para sincronizar entre dispositivos.
+          Falta el código para sincronizar entre dispositivos.
         </div>
-        <label for="input-token-ajustes" class="muted" style="display:block; margin:8px 0;">Token de sincronización (SYNC_TOKEN):</label>
+        <label for="input-token-ajustes" class="muted" style="display:block; margin:8px 0;">Código de sincronización:</label>
         <div class="row-form" style="margin-top:0; margin-bottom:8px;">
-          <input id="input-token-ajustes" type="password" placeholder="SYNC_TOKEN..." />
+          <input id="input-token-ajustes" type="password" placeholder="Tu código secreto..." />
           <button id="btn-guardar-token-ajustes" class="primary" type="button">Guardar</button>
         </div>
         <button id="btn-sync-ahora" class="secondary" type="button" style="width:100%;">Sincronizar ahora</button>
       </article>
 
       <article class="card">
-        <h2>Notificación diaria (UC-01)</h2>
-        <p class="muted">Una sola notificación al día con tu Highlight, cantidad de tareas/hábitos y progreso.</p>
+        <h2>Notificación diaria</h2>
+        <p class="muted">Una sola notificación al día con tu Roca, cantidad de tareas/hábitos y progreso.</p>
         <label for="hora" class="muted" style="display:block; margin-bottom:8px;">Hora del recordatorio diario:</label>
         <input id="hora" type="time" value="08:30" style="margin-bottom:8px;" />
         <button id="btn-suscribir" class="primary" type="button" style="width:100%;">Activar notificaciones diarias</button>
