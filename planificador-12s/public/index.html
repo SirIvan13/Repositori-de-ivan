@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0B0B0C" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Planificador 12S — Hoy</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1 id="titulo-vista">Hoy</h1>
+      <div id="fecha-hoy" class="muted"></div>
+    </div>
+    <span id="badge-offline" class="badge-offline hidden">Sin conexión</span>
+  </header>
+
+  <main>
+    <div id="sync-error-box" class="error-box hidden">
+      <span id="sync-error-texto">No se pudo sincronizar.</span>
+      <button id="btn-reintentar-sync" class="btn-sm" type="button">Reintentar</button>
+    </div>
+
+    <section id="vista-hoy" aria-label="Vista Hoy">
+      <nav id="week-strip" class="week-strip" aria-label="Días de la semana"></nav>
+
+      <article class="progress-block" aria-label="Progreso del día">
+        <div class="ring-wrap">
+          <svg class="ring-svg" width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
+            <circle class="ring-bg" cx="40" cy="40" r="32" />
+            <circle id="ring-fg" class="ring-fg" cx="40" cy="40" r="32" stroke-dasharray="201.06" stroke-dashoffset="201.06" />
+          </svg>
+          <span id="ring-text" class="ring-text">—</span>
+        </div>
+        <div class="progress-meta">
+          <div id="prog-principal" class="item-title">sin datos</div>
+          <div id="prog-desglose" class="muted"></div>
+        </div>
+      </article>
+
+      <section class="section-block" aria-label="Tareas">
+        <div class="section-head">
+          <h2 class="section-label">Tareas</h2>
+          <span id="contador-tareas" class="muted">0/3</span>
+        </div>
+
+        <div id="inline-nueva-tarea" class="row-card hidden" style="margin-bottom:8px;">
+          <form id="form-tarea" class="stack" style="margin-top:0;">
+            <div class="row-form" style="margin-top:0;">
+              <input id="input-tarea" type="text" aria-label="Nueva tarea para hoy" placeholder="Nueva tarea..." maxlength="120" />
+              <button class="primary" type="submit">Agregar</button>
+            </div>
+            <select id="select-meta-tarea" class="hidden" aria-label="Meta asociada"></select>
+            <div class="actions">
+              <button id="btn-cerrar-inline-tarea" class="btn-sm" type="button">Cerrar</button>
+            </div>
+          </form>
+          <div id="tarea-msg" class="msg"></div>
+          <button id="btn-forzar-no-hacer" class="secondary hidden" type="button">
+            Guardar en "No hacer"
+          </button>
+        </div>
+
+        <div id="lista-tareas" class="cards-stack"></div>
+      </section>
+
+      <section class="section-block" aria-label="Hábitos">
+        <div class="section-head">
+          <h2 class="section-label">Hábitos</h2>
+          <span class="muted">No cuentan en las 3 tareas</span>
+        </div>
+        <div id="lista-habitos" class="cards-stack"></div>
+
+        <details id="details-habito" class="collapsible" style="margin-top:8px;">
+          <summary>+ Nuevo hábito</summary>
+          <div class="card" style="margin-top:8px; margin-bottom:0;">
+            <form id="form-habito" class="stack" style="margin-top:0;">
+              <input id="hab-nombre" type="text" aria-label="Nombre del hábito" placeholder="Nombre (ej. Hidratación)" />
+              <input id="hab-previo" type="text" aria-label="Hábito previo" placeholder="Hábito previo (ej. Dejar botella preparada)" />
+              <input id="hab-disparador" type="text" aria-label="Rutina disparadora" placeholder="Si [rutina existente] (ej. termino de desayunar)" />
+              <input id="hab-accion" type="text" aria-label="Acción del hábito" placeholder="entonces [acción] (ej. tomo un vaso de agua)" />
+              <button class="primary" type="submit">Guardar hábito</button>
+            </form>
+            <div id="habito-msg" class="msg"></div>
+          </div>
+        </details>
+      </section>
+
+      <section class="section-block" aria-label="No hacer">
+        <details class="collapsible">
+          <summary id="summary-no-hacer">No hacer / Pospuestas (0)</summary>
+          <div id="lista-no-hacer" class="cards-stack" style="margin-top:8px;"></div>
+        </details>
+      </section>
+    </section>
+
+    <section id="vista-metas" class="hidden" aria-label="Metas a 12 semanas">
+      <div class="section-block">
+        <div class="section-head">
+          <h2 class="section-label">Metas a 12 semanas</h2>
+          <span id="contador-metas" class="muted">0/3</span>
+        </div>
+        <div id="lista-metas" class="cards-stack"></div>
+      </div>
+
+      <article id="card-form-meta" class="card hidden">
+        <h2 id="titulo-form-meta" style="margin-bottom:8px;">Nueva meta a 12 semanas</h2>
+        <form id="form-meta" class="stack" style="margin-top:0;">
+          <input id="meta-id" type="hidden" />
+          <input id="meta-titulo" type="text" aria-label="Título de la meta" placeholder="Título (ej. Aprobar 3 finales)" />
+          <input id="meta-metrica" type="text" aria-label="Métrica obligatoria" placeholder="Métrica obligatoria (ej. finales aprobados)" />
+          <div class="row-form" style="margin-top:0;">
+            <input id="meta-actual" type="number" step="any" min="0" value="0" aria-label="Valor actual" placeholder="Actual" />
+            <input id="meta-objetivo" type="number" step="any" min="0.01" aria-label="Valor objetivo" placeholder="Objetivo (ej. 3)" />
+          </div>
+          <label for="meta-fecha-fin" class="muted">Fecha fin (12 semanas):</label>
+          <input id="meta-fecha-fin" type="date" />
+          <div class="row-form" style="margin-top:0;">
+            <button class="primary" type="submit" style="flex:1;">Guardar meta</button>
+            <button id="btn-cancelar-meta" class="secondary" type="button">Cancelar</button>
+          </div>
+        </form>
+        <div id="meta-msg" class="msg"></div>
+      </article>
+
+      <details class="collapsible">
+        <summary id="summary-metas-archivadas">Metas archivadas (0)</summary>
+        <div id="lista-metas-archivadas" class="cards-stack" style="margin-top:8px;"></div>
+      </details>
+    </section>
+
+    <section id="vista-ajustes" class="hidden" aria-label="Ajustes y notificaciones">
+      <div id="ios-aviso" class="warn hidden">
+        <strong>En iPhone (iOS 16.4+):</strong> para recibir notificaciones Web Push, toca
+        <strong>Compartir</strong> y luego <strong>Agregar a pantalla de inicio</strong>. Luego abre la app desde ese ícono.
+      </div>
+
+      <article class="card">
+        <div class="section-head">
+          <h2>Sincronización (celular–PC)</h2>
+          <span id="sync-estado" class="muted">local</span>
+        </div>
+        <div id="token-aviso-ajustes" class="muted hidden" style="margin-bottom:8px;">
+          Falta el token para sincronizar entre dispositivos.
+        </div>
+        <label for="input-token-ajustes" class="muted" style="display:block; margin:8px 0;">Token de sincronización (SYNC_TOKEN):</label>
+        <div class="row-form" style="margin-top:0; margin-bottom:8px;">
+          <input id="input-token-ajustes" type="password" placeholder="SYNC_TOKEN..." />
+          <button id="btn-guardar-token-ajustes" class="primary" type="button">Guardar</button>
+        </div>
+        <button id="btn-sync-ahora" class="secondary" type="button" style="width:100%;">Sincronizar ahora</button>
+      </article>
+
+      <article class="card">
+        <h2>Notificación diaria (UC-01)</h2>
+        <p class="muted">Una sola notificación al día con tu Highlight, cantidad de tareas/hábitos y progreso.</p>
+        <label for="hora" class="muted" style="display:block; margin-bottom:8px;">Hora del recordatorio diario:</label>
+        <input id="hora" type="time" value="08:30" style="margin-bottom:8px;" />
+        <button id="btn-suscribir" class="primary" type="button" style="width:100%;">Activar notificaciones diarias</button>
+        <button id="btn-probar" class="secondary" type="button" style="width:100%; margin-top:8px;">Enviar notificación de prueba ahora</button>
+        <div id="estado" class="msg"></div>
+      </article>
+    </section>
+  </main>
+
+  <div id="toast-undo" class="toast-undo hidden" role="status" aria-live="polite">
+    <span id="toast-texto">Hecha</span>
+    <button id="btn-deshacer" class="btn-sm" type="button">Deshacer</button>
+  </div>
+
+  <button id="btn-fab" class="fab-add" type="button" aria-label="Agregar tarea de hoy"></button>
+
+  <div class="bottom-dock">
+    <nav class="nav-fixed" aria-label="Navegación principal">
+      <button id="tab-hoy" class="nav-btn active" type="button">
+        <span id="ico-hoy"></span>
+        <span>Hoy</span>
+      </button>
+      <button id="tab-metas" class="nav-btn" type="button">
+        <span id="ico-metas"></span>
+        <span>Metas</span>
+      </button>
+      <button id="tab-ajustes" class="nav-btn" type="button">
+        <span id="ico-ajustes"></span>
+        <span>Ajustes<span id="ajustes-dot" class="nav-dot hidden" aria-label="Falta token"></span></span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

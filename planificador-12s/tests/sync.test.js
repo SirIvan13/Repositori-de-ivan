@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  aplicarSyncYValidar,
+  construirPayloadHoyDesdeEstado,
+  fechaEnTimezone,
+  mergeLWW,
+} from '../src/domain/sync.js';
+import { createApp } from '../src/server.js';
+
+function crearTempDbPath() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p12s-sync-'));
+  return path.join(dir, 'db.json');
+}
+
+test('LWW: gana el registro con updatedAt más reciente y respeta borrado lógico', () => {
+  const actuales = [
+    { id: 't1', fecha: '2026-12-10', titulo: 'Vieja', estado: 'pendiente', esHighlight: true, updatedAt: 200, deleted: false },
+  ];
+  // Entrante más viejo no pisa al actual
+  const trasViejo = mergeLWW(actuales, [
+    { id: 't1', fecha: '2026-12-10', titulo: 'Obsoleta', estado: 'hecha', esHighlight: true, updatedAt: 100, deleted: false },
+  ]);
+  assert.equal(trasViejo[0].titulo, 'Vieja');
+
+  // Entrante más nuevo con deleted: true gana
+  const trasNuevo = mergeLWW(trasViejo, [
+    { id: 't1', fecha: '2026-12-10', titulo: 'Vieja', estado: 'pendiente', esHighlight: true, updatedAt: 300, deleted: true },
+  ]);
+  assert.equal(trasNuevo[0].deleted, true);
+  assert.equal(trasNuevo[0].updatedAt, 300);
+});
+
+test('Payload de notificación se calcula desde los datos guardados', () => {
+  const tz = 'America/Argentina/Buenos_Aires';
+  const ahora = new Date('2026-12-10T12:00:00Z');
+  const hoy = fechaEnTimezone(tz, ahora);
+
+  const db = {
+    tareas: [
+      { id: 't1', fecha: hoy, titulo: 'Cerrar sync', estado: 'hecha', esHighlight: true, updatedAt: 10, deleted: false },
+      { id: 't2', fecha: hoy, titulo: 'Probar móvil', estado: 'pendiente', esHighlight: false, updatedAt: 10, deleted: false },
+      { id: 't3', fecha: hoy, titulo: 'Borrada', estado: 'pendiente', esHighlight: false, updatedAt: 10, deleted: true },
+    ],
+    habitos: [
+      { id: 'h1', nombre: 'Agua', habitoPrevio: 'Botella', disparadorRutina: 'desayuno', accion: 'tomar', reglaSiEntonces: 'Si desayuno, entonces tomar', updatedAt: 10, deleted: false },
+    ],
+    registrosHabitos: [
+      { id: 'h1_' + hoy, habitoId: 'h1', fecha: hoy, estado: 'hecho', updatedAt: 10, deleted: false },
+    ],
+  };
+
+  const payload = construirPayloadHoyDesdeEstado(db, tz, ahora);
+  assert.equal(payload.url, '/?vista=hoy');
+  assert.equal(payload.body, 'Hoy: Cerrar sync\n2 tareas · 1 hábitos · Progreso 67%');
+});
+
+test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LWW', async () => {
+  const dbPath = crearTempDbPath();
+  const app = createApp({ dbPath, syncToken: 'secreto-test', enableScheduler: false });
+  const server = app.listen(0);
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1) Sin token -> 401
+    const r401Get = await fetch(`${baseUrl}/api/state`);
+    assert.equal(r401Get.status, 401);
+
+    const r401Post = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tareas: [] }),
+    });
+    assert.equal(r401Post.status, 401);
+
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer secreto-test',
+    };
+
+    // 2) Sync válido con 3 tareas
+    const tareas3 = [1, 2, 3].map((i) => ({
+      id: `t${i}`,
+      fecha: '2026-12-10',
+      titulo: `Tarea ${i}`,
+      estado: 'pendiente',
+      esHighlight: i === 1,
+      updatedAt: 1000,
+      deleted: false,
+    }));
+
+    const rOk = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ tareas: tareas3 }),
+    });
+    assert.equal(rOk.status, 200);
+
+    // 3) Rechazo de 4ª tarea activa en el servidor (RN001 -> 400)
+    const r400 = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        tareas: [
+          {
+            id: 't4',
+            fecha: '2026-12-10',
+            titulo: 'Tarea 4',
+            estado: 'pendiente',
+            esHighlight: false,
+            updatedAt: 2000,
+            deleted: false,
+          },
+        ],
+      }),
+    });
+    assert.equal(r400.status, 400);
+    const errBody = await r400.json();
+    assert.equal(errBody.codigo, 'LIMITE_TAREAS');
+
+    // 4) GET /api/state?since=500 devuelve las 3 tareas guardadas
+    const rState = await fetch(`${baseUrl}/api/state?since=500`, { headers });
+    assert.equal(rState.status, 200);
+    const stateBody = await rState.json();
+    assert.equal(stateBody.tareas.length, 3);
+
+    // 5) Metas: LWW y rechazo de 4ª meta activa en servidor (RN003 -> 400)
+    const metas3 = [1, 2, 3].map((i) => ({
+      id: `m${i}`,
+      titulo: `Meta ${i}`,
+      metricaNombre: 'capítulos',
+      valorActual: 1,
+      valorObjetivo: 10,
+      fechaFin: '2027-03-04',
+      activa: true,
+      updatedAt: 1000,
+      deleted: false,
+    }));
+    const rMetasOk = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ metas: metas3 }),
+    });
+    assert.equal(rMetasOk.status, 200);
+
+    // LWW: actualización más reciente gana; más vieja se ignora
+    const rMetaLww = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        metas: [
+          { ...metas3[0], valorActual: 5, updatedAt: 2000 },
+          { ...metas3[1], valorActual: 99, updatedAt: 500 },
+        ],
+      }),
+    });
+    assert.equal(rMetaLww.status, 200);
+    const lwwBody = await rMetaLww.json();
+    assert.equal(lwwBody.metas.find((m) => m.id === 'm1').valorActual, 5);
+    assert.equal(lwwBody.metas.find((m) => m.id === 'm2').valorActual, 1);
+
+    // 4ª meta activa -> 400 LIMITE_METAS
+    const rMeta400 = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        metas: [{
+          id: 'm4',
+          titulo: 'Meta 4',
+          metricaNombre: 'horas',
+          valorActual: 0,
+          valorObjetivo: 20,
+          fechaFin: '2027-03-04',
+          activa: true,
+          updatedAt: 3000,
+          deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rMeta400.status, 400);
+    const errMeta = await rMeta400.json();
+    assert.equal(errMeta.codigo, 'LIMITE_METAS');
+  } finally {
+    server.close();
+    fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+  }
+});
