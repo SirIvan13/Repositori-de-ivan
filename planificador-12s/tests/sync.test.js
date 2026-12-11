@@ -322,6 +322,69 @@ test('Servidor HTTP: rechaza sin token (401), valida RN001 (400) y sincroniza LW
     const bodyCant = await rCantOk.json();
     assert.equal(bodyCant.tareas.find((t) => t.id === 'tc_ok').cantidad, 4);
     assert.equal(bodyCant.pasosRuta.find((p) => p.id === 'p1').unidadesRegistradas, 2);
+
+    // Fase 13.2: configNotificaciones, RegistroDia nocturno, POST /api/habitos/:id/posponer y /hecho
+    const rHabSync = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        habitos: [{
+          id: 'h_sw',
+          nombre: 'Leer 10 páginas',
+          habitoPrevio: 'Dejar libro en mesa',
+          disparadorRutina: 'termino de cenar',
+          accion: 'leo 10 páginas',
+          horaRecordatorio: '21:30',
+          diasCumplidosTotal: 4,
+          updatedAt: 6000,
+          deleted: false,
+        }],
+        configNotificaciones: [{
+          id: 'default',
+          bloqueRoca: { activo: true, hora: '09:00' },
+          horaCorte: { activo: true, hora: '20:00' },
+          domingo: { activo: true, hora: '18:30' },
+          updatedAt: 6000,
+          deleted: false,
+        }],
+        registrosDias: [{
+          id: '2027-01-10',
+          fecha: '2027-01-10',
+          estado: 'cumplido',
+          animo: 4,
+          energia: 3,
+          ritualNocturno: ['lectura', 'meditar'],
+          preparadoManana: [{ texto: 'Dejar CV abierto', hecho: true }],
+          bloquesFoco: [{ id: 'f1', inicio: 1000, duracionMin: 25, estado: 'completado', tanda: 1 }],
+          updatedAt: 6000,
+          deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rHabSync.status, 200);
+    assert.equal((await rHabSync.json()).configNotificaciones[0].bloqueRoca.hora, '09:00');
+
+    const rPos401 = await fetch(`${baseUrl}/api/habitos/h_sw/posponer`, { method: 'POST' });
+    assert.equal(rPos401.status, 401);
+
+    const rPosOk = await fetch(`${baseUrl}/api/habitos/h_sw/posponer`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ minutos: 15 }),
+    });
+    assert.equal(rPosOk.status, 200);
+    const bodyPos = await rPosOk.json();
+    assert.ok(bodyPos.pospuestoHasta > Date.now());
+
+    const rHechoOk = await fetch(`${baseUrl}/api/habitos/h_sw/hecho`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ fecha: '2027-01-11' }),
+    });
+    assert.equal(rHechoOk.status, 200);
+    const bodyHecho = await rHechoOk.json();
+    assert.equal(bodyHecho.habito.diasCumplidosTotal, 5);
+    assert.equal(bodyHecho.habito.pospuestoHasta, null);
   } finally {
     server.close();
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });

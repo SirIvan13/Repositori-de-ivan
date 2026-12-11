@@ -18,6 +18,7 @@
     </div>
     <div class="topbar-right">
       <span id="badge-offline" class="badge-offline hidden">Sin conexión</span>
+      <button id="btn-ayuda-vista" class="icon-btn" type="button" aria-label="Ayuda de esta pantalla">?</button>
       <button id="tab-ajustes" class="icon-btn" type="button" aria-label="Ajustes">
         <span id="ico-ajustes"></span>
         <span id="ajustes-dot" class="nav-dot hidden" aria-label="Falta código"></span>
@@ -49,16 +50,9 @@
 
     <section id="vista-hoy" aria-label="Vista Hoy">
       <div id="celebracion-banner" class="celebracion-banner hidden" role="status" aria-live="polite"></div>
-      <div id="hoy-mascota"></div>
 
       <article id="hoy-progress-card" class="progress-block" aria-label="Progreso del día">
-        <div class="ring-wrap">
-          <svg class="ring-svg" width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
-            <circle class="ring-bg" cx="40" cy="40" r="32" />
-            <circle id="ring-fg" class="ring-fg" cx="40" cy="40" r="32" stroke-dasharray="201.06" stroke-dashoffset="201.06" />
-          </svg>
-          <span id="ring-text" class="ring-text">—</span>
-        </div>
+        <div id="hoy-ring-wrap" class="ring-wrap"></div>
         <div class="progress-meta">
           <div id="prog-principal" class="item-title">Sin actividad</div>
           <div id="prog-desglose" class="muted"></div>
@@ -134,6 +128,11 @@
           <div id="racha-resumen" class="racha-bar"></div>
           <div id="lista-habitos" class="cards-stack"></div>
 
+          <details id="details-habitos-graduados" class="collapsible hidden" style="margin-top:8px;">
+            <summary id="summary-habitos-graduados">Hábitos graduados (0)</summary>
+            <div id="lista-habitos-graduados" class="cards-stack" style="margin-top:8px;"></div>
+          </details>
+
           <details id="details-habito" class="collapsible" style="margin-top:8px;">
             <summary>+ Nuevo hábito</summary>
             <div class="card" style="margin-top:8px; margin-bottom:0;">
@@ -143,6 +142,10 @@
                 <input id="hab-disparador" type="text" aria-label="Rutina disparadora" placeholder="Si [rutina existente] (ej. termino de desayunar)" />
                 <input id="hab-accion" type="text" aria-label="Acción del hábito" placeholder="entonces [acción] (ej. tomo un vaso de agua)" />
                 <input id="hab-tmv" type="text" aria-label="Tu mínimo en un día difícil" placeholder="Tu mínimo (la versión más chica que igual cuenta)" />
+                <label class="field">
+                  <span class="field-label">Horario recordatorio silencioso (opcional)</span>
+                  <input id="hab-hora" type="time" aria-label="Horario recordatorio opcional" />
+                </label>
                 <select id="hab-meta" class="hidden" aria-label="Meta asociada al hábito"></select>
                 <button class="primary" type="submit">Guardar hábito</button>
               </form>
@@ -156,7 +159,27 @@
             <div class="section-head">
               <h2 class="section-label">Cierre del día</h2>
             </div>
-            <div id="hoy-cierre-resumen" class="muted"></div>
+            <div id="hoy-cierre-resumen" class="muted" style="margin-bottom:12px;"></div>
+            <div class="cierre-grupo">
+              <div class="field-label">Ánimo</div>
+              <div id="cierre-animo" class="icon-choice-grid" role="group" aria-label="Ánimo de hoy"></div>
+            </div>
+            <div class="cierre-grupo" style="margin-top:12px;">
+              <div class="field-label">Energía</div>
+              <div id="cierre-energia" class="icon-choice-grid" role="group" aria-label="Energía de hoy"></div>
+            </div>
+            <div class="cierre-grupo" style="margin-top:12px;">
+              <div class="field-label">Ritual nocturno</div>
+              <div id="cierre-ritual" class="icon-choice-grid" role="group" aria-label="Ritual nocturno"></div>
+            </div>
+            <div class="cierre-grupo" style="margin-top:12px;">
+              <div class="field-label">Prepará mañana (máx. 3)</div>
+              <div id="cierre-manana" class="stack" style="margin-top:6px;"></div>
+              <form id="form-manana" class="inline-add" style="margin-top:8px;">
+                <input id="manana-input" type="text" aria-label="Preparar para mañana" placeholder="Ej. Dejar botella llena" />
+                <button class="primary" type="submit">+</button>
+              </form>
+            </div>
           </article>
         </section>
       </div>
@@ -204,11 +227,32 @@
       </article>
 
       <article class="card">
-        <h2>Notificación diaria</h2>
-        <p class="muted">Una sola notificación al día con tu Roca, cantidad de tareas/hábitos y progreso.</p>
-        <label for="hora" class="muted" style="display:block; margin-bottom:8px;">Hora del recordatorio diario:</label>
-        <input id="hora" type="time" value="08:30" style="margin-bottom:8px;" />
-        <button id="btn-suscribir" class="primary" type="button" style="width:100%;">Activar notificaciones diarias</button>
+        <h2>Notificaciones diarias</h2>
+        <p class="muted" style="margin-bottom:12px;">Hasta 3 avisos de ritmo + horarios por hábito.</p>
+        <div class="stack" style="margin-bottom:12px;">
+          <div class="nlm-row">
+            <label class="toggle-row" style="flex:1; min-height:44px;">
+              <span>Bloque de Roca</span>
+              <input id="nlm-roca-activo" type="checkbox" checked aria-label="Activar aviso de Bloque de Roca" />
+            </label>
+            <input id="nlm-roca-hora" type="time" value="08:30" aria-label="Hora de Bloque de Roca" />
+          </div>
+          <div class="nlm-row">
+            <label class="toggle-row" style="flex:1; min-height:44px;">
+              <span>Hora de corte y cierre</span>
+              <input id="nlm-corte-activo" type="checkbox" checked aria-label="Activar aviso de hora de corte" />
+            </label>
+            <input id="nlm-corte-hora" type="time" value="20:00" aria-label="Hora de corte nocturno" />
+          </div>
+          <div class="nlm-row">
+            <label class="toggle-row" style="flex:1; min-height:44px;">
+              <span>Revisión del domingo</span>
+              <input id="nlm-domingo-activo" type="checkbox" checked aria-label="Activar aviso de revisión del domingo" />
+            </label>
+            <input id="nlm-domingo-hora" type="time" value="19:00" aria-label="Hora de revisión del domingo" />
+          </div>
+        </div>
+        <button id="btn-suscribir" class="primary" type="button" style="width:100%;">Activar notificaciones push</button>
         <button id="btn-probar" class="secondary" type="button" style="width:100%; margin-top:8px;">Enviar notificación de prueba ahora</button>
         <div id="estado" class="msg"></div>
       </article>
@@ -259,6 +303,23 @@
     </nav>
   </div>
 
+  <div id="foco-overlay" class="foco-overlay hidden" role="dialog" aria-modal="true" aria-label="Bloque de foco">
+    <div class="foco-panel">
+      <div id="foco-tanda" class="pill acc">Tanda 1</div>
+      <h2 id="foco-titulo" style="text-align:center;">Roca</h2>
+      <div id="foco-timer" class="foco-timer" aria-live="off">25:00</div>
+      <div id="foco-acciones" class="stack" style="width:100%;">
+        <button id="btn-foco-terminar" class="primary" type="button">Terminé el bloque</button>
+        <button id="btn-foco-salir" class="secondary" type="button">Salir (no se recupera)</button>
+      </div>
+      <div id="foco-resultado" class="stack hidden" style="width:100%;">
+        <div class="item-title" style="text-align:center;">¿Completaste la Roca?</div>
+        <button id="btn-foco-roca-si" class="primary" type="button">Sí, completé la Roca</button>
+        <button id="btn-foco-roca-no" class="secondary" type="button">Avancé, sigo después</button>
+      </div>
+    </div>
+  </div>
+
   <div id="bottom-sheet-backdrop" class="bottom-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bottom-sheet-title">
     <div id="bottom-sheet" class="bottom-sheet">
       <div class="section-head">
@@ -269,6 +330,7 @@
     </div>
   </div>
 
+  <script src="/vendor/lottie_light.min.js" defer></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

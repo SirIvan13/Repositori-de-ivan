@@ -81,63 +81,176 @@ export function tocarSonido(tipo = 'check') {
   }
 }
 
-export function estadoMascotaActual({
-  hora = new Date().getHours(),
-  diaDificil = false,
-  atraso = false,
-  celebrando = false,
+export const COLOR_META_CSS = {
+  blue: 'var(--goal-blue)',
+  orange: 'var(--goal-orange)',
+  purple: 'var(--goal-purple)',
+  pink: 'var(--goal-pink)',
+  teal: 'var(--goal-teal)',
+  green: 'var(--goal-green)',
+};
+
+/**
+ * Dibuja un anillo SVG segmentado por meta sin mezclar colores entre sí.
+ */
+export function renderAnilloSegmentadoSVG({
+  size = 80,
+  strokeWidth = 7,
+  porcentaje = null,
+  segmentos = [],
+  textoCentro = null,
 } = {}) {
-  if (celebrando) return 'festeja';
-  if (hora >= 21 || hora < 6) return 'duerme';
-  if (diaDificil || atraso) return 'animo';
-  return 'saluda';
+  const r = (size - strokeWidth) / 2;
+  const c = 2 * Math.PI * r;
+  const pct = porcentaje === null || porcentaje === undefined
+    ? null
+    : Math.min(100, Math.max(0, Math.round(Number(porcentaje) || 0)));
+
+  const activos = [];
+  const conFraccion = (segmentos || []).filter((s) => Number(s.fraccion) > 0);
+  if (conFraccion.length > 0) {
+    for (const s of conFraccion) {
+      activos.push({
+        color: COLOR_META_CSS[s.color] || 'var(--accent)',
+        fraccion: Math.min(1, Math.max(0, Number(s.fraccion))),
+      });
+    }
+  } else if (pct !== null && pct > 0) {
+    const conHechas = (segmentos || []).filter((s) => (Number(s.hechas) || 0) > 0);
+    const sumHechas = conHechas.reduce((acc, s) => acc + Number(s.hechas), 0);
+    if (sumHechas > 0) {
+      const fracTotal = pct / 100;
+      for (const s of conHechas) {
+        activos.push({
+          color: COLOR_META_CSS[s.color] || 'var(--accent)',
+          fraccion: fracTotal * (Number(s.hechas) / sumHechas),
+        });
+      }
+    } else {
+      activos.push({
+        color: pct === 100 ? 'var(--done)' : 'var(--accent)',
+        fraccion: pct / 100,
+      });
+    }
+  }
+
+  let acum = 0;
+  const cap = activos.length === 1 ? 'round' : 'butt';
+  const arcos = activos
+    .map((seg) => {
+      const len = Math.max(0, Math.min(c - acum, seg.fraccion * c));
+      if (len <= 0.01) return '';
+      const offset = -acum;
+      acum += len;
+      return `<circle class="ring-seg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${seg.color}" stroke-width="${strokeWidth}" stroke-linecap="${cap}" stroke-dasharray="${len.toFixed(2)} ${(c - len).toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />`;
+    })
+    .join('');
+
+  const label = textoCentro !== null && textoCentro !== undefined
+    ? String(textoCentro)
+    : pct === null
+    ? '—'
+    : `${pct}%`;
+
+  return `
+    <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+      <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${strokeWidth}" />
+      ${arcos}
+    </svg>
+    <span class="ring-text">${label}</span>
+  `;
 }
 
-export function renderMascotaSVG(estado = 'saluda', frase = '') {
-  const est = ['saluda', 'festeja', 'animo', 'duerme'].includes(estado) ? estado : 'saluda';
-  const ojos =
-    est === 'duerme'
-      ? '<path d="M22 30q3 3 6 0M36 30q3 3 6 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>'
-      : est === 'festeja'
-      ? '<path d="M22 31q3-4 6 0M36 31q3-4 6 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>'
-      : '<circle cx="25" cy="30" r="2.8" fill="currentColor"/><circle cx="39" cy="30" r="2.8" fill="currentColor"/>';
-
-  const boca =
-    est === 'duerme'
-      ? '<circle cx="32" cy="37" r="1.8" fill="currentColor"/>'
-      : est === 'festeja'
-      ? '<path d="M27 36q5 6 10 0z" fill="currentColor"/>'
-      : '<path d="M27 36q5 4 10 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>';
-
-  const extra =
-    est === 'festeja'
-      ? '<path d="M12 18l3-3m37 3l-3-3M32 7v4" stroke="var(--streak)" stroke-width="2.5" stroke-linecap="round"/>'
-      : est === 'duerme'
-      ? '<text x="46" y="18" font-size="10" font-weight="800" fill="currentColor">Zz</text>'
-      : est === 'saluda'
-      ? '<path d="M51 34l6-6" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/>'
-      : '<path d="M14 36l5 3M50 36l-5 3" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>';
-
-  const svg = `
-    <div class="mascota-wrap mascota-${est}" aria-hidden="true">
-      <svg class="mascota-svg" width="56" height="56" viewBox="0 0 64 64">
-        ${extra}
-        <circle cx="32" cy="34" r="20" fill="var(--accent-soft, #DBEAFE)" stroke="var(--accent)" stroke-width="3"/>
-        <circle cx="25" cy="30" r="6" fill="var(--surface)"/>
-        <circle cx="39" cy="30" r="6" fill="var(--surface)"/>
-        ${ojos}
-        ${boca}
+function renderFallbackLottieSVG(container) {
+  container.innerHTML = `
+    <div class="lottie-fallback" aria-hidden="true">
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+        <circle cx="32" cy="32" r="26" stroke="var(--done)" stroke-width="5" opacity="0.25"/>
+        <circle cx="32" cy="32" r="26" stroke="var(--done)" stroke-width="5" stroke-linecap="round"/>
+        <path d="M22 33l7 7 14-15" stroke="var(--done)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </div>
   `;
+}
 
-  if (!frase) return svg;
-  return `
-    <div class="mascota-banner">
-      ${svg}
-      <div class="mascota-texto">${frase}</div>
-    </div>
-  `;
+export function reproducirLottie({ container, nombre, loop = false, onComplete } = {}) {
+  if (!container) return null;
+  container.innerHTML = '';
+  const lottieLib = typeof window !== 'undefined' ? window.lottie : null;
+  if (esMovimientoReducido() || !lottieLib || typeof lottieLib.loadAnimation !== 'function') {
+    renderFallbackLottieSVG(container);
+    if (typeof onComplete === 'function') setTimeout(onComplete, 650);
+    return null;
+  }
+
+  let finished = false;
+  const finishOnce = () => {
+    if (finished) return;
+    finished = true;
+    if (typeof onComplete === 'function') onComplete();
+  };
+
+  try {
+    const anim = lottieLib.loadAnimation({
+      container,
+      renderer: 'svg',
+      loop,
+      autoplay: true,
+      path: `/lottie/${nombre}.json`,
+    });
+    if (anim && typeof anim.addEventListener === 'function') {
+      anim.addEventListener('complete', finishOnce);
+      anim.addEventListener('data_failed', () => {
+        renderFallbackLottieSVG(container);
+        finishOnce();
+      });
+    }
+    return anim;
+  } catch {
+    renderFallbackLottieSVG(container);
+    finishOnce();
+    return null;
+  }
+}
+
+export function mostrarCelebracionLottie({
+  nombre = 'roca-dia',
+  titulo = '¡Hecho!',
+  subtitulo = '',
+  durMs = 2200,
+} = {}) {
+  if (typeof document === 'undefined') return;
+  if (esMovimientoReducido()) return;
+  tocarSonido('celebrate');
+
+  const overlay = document.createElement('div');
+  overlay.className = 'lottie-overlay';
+  overlay.setAttribute('role', 'status');
+  overlay.setAttribute('aria-live', 'polite');
+
+  const card = document.createElement('div');
+  card.className = 'lottie-card';
+  const box = document.createElement('div');
+  box.className = 'lottie-box';
+  const h = document.createElement('div');
+  h.className = 'item-title';
+  h.textContent = titulo;
+  card.append(box, h);
+  if (subtitulo) {
+    const p = document.createElement('div');
+    p.className = 'muted';
+    p.textContent = subtitulo;
+    card.appendChild(p);
+  }
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+
+  const cerrar = () => {
+    if (overlay.isConnected) overlay.remove();
+  };
+  overlay.addEventListener('click', cerrar);
+  reproducirLottie({ container: box, nombre, loop: false });
+  setTimeout(cerrar, durMs);
 }
 
 export function iconoLlamaSVG(salto = false) {

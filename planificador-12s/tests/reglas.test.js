@@ -5,10 +5,13 @@ import {
   agregarTareaDiaria,
   aplicarPropuestaAdaptativa,
   calcularCumplimiento,
+  calcularRecordsPersonales,
   calcularSemanaActualMeta,
   cerrarSemana,
+  completarBloqueFoco,
   crearHabito,
   debeDispararNotificacion,
+  debeDispararNotificaciones,
   esDomingoCierreTrimestre,
   esMetricaControlable,
   estadoDia,
@@ -18,12 +21,17 @@ import {
   eventosCelebracion,
   formatearPayloadNotificacionDiaria,
   generarRuta,
+  iniciarBloqueFoco,
   inicioTrimestreFecha,
+  insightSemanal,
+  intensidadMensualDia,
+  interrumpirBloqueFoco,
   moverPaso,
   moverTareaANoHacer,
   obtenerTareasActivas,
   ordenSeccionesHoy,
   progresoAnio,
+  progresoAutomatizacion,
   progresoMes,
   progresoMeta,
   progresoPaso,
@@ -31,6 +39,7 @@ import {
   rachaFlexible,
   reajustarRutaCascada,
   registrarUnidadPaso,
+  segmentosAnilloPorMeta,
   semanaDelTrimestre,
   sugerirRocaHoy,
   trimestreDetallable,
@@ -711,4 +720,112 @@ test('Bloque A3, A4 y A5: progreso por unidades sin doble conteo, Roca sugerida 
     planCreadoEn: '2026-12-01',
   });
   assert.equal(sinAtrasoPre.some((p) => p.tipo === 'mover_pasos_cascada'), false);
+});
+
+test('Fase 13.1: segmentos sin mezclar colores, intensidad mensual y automatización 66 días', () => {
+  const metas = [
+    { id: 'm1', titulo: 'Trabajo', metricaNombre: 'CV', valorObjetivo: 40, fechaFin: '2027-03-31', color: 'blue', activa: true },
+    { id: 'm2', titulo: 'Gym', metricaNombre: 'Sesiones', valorObjetivo: 36, fechaFin: '2027-06-30', color: 'orange', activa: true },
+  ];
+  const tareas = [
+    { id: 't1', metaId: 'm1', estado: 'hecha' },
+    { id: 't2', metaId: 'm1', estado: 'pendiente' },
+    { id: 't3', metaId: 'm2', estado: 'hecha' },
+  ];
+  const seg = segmentosAnilloPorMeta({ metas, tareas });
+  assert.equal(seg.segmentos.length, 2);
+  assert.equal(seg.segmentos[0].color, 'blue');
+  assert.equal(seg.segmentos[0].porcentaje, 50);
+  assert.equal(seg.segmentos[1].color, 'orange');
+  assert.equal(seg.segmentos[1].porcentaje, 100);
+
+  const intDia = intensidadMensualDia({ metas, tareasDia: tareas });
+  assert.deepEqual(intDia, [
+    { metaId: 'm1', color: 'blue', brillo: 0.5 },
+    { metaId: 'm2', color: 'orange', brillo: 1 },
+  ]);
+
+  const h = { id: 'h1', diasCumplidosTotal: 65 };
+  const regs = Array.from({ length: 66 }, (_, i) => ({
+    habitoId: 'h1',
+    fecha: `2027-01-${String((i % 28) + 1).padStart(2, '0')}_${i}`,
+    estado: 'hecho',
+  }));
+  const auto = progresoAutomatizacion(h, regs);
+  assert.equal(auto.dias, 66);
+  assert.equal(auto.porcentaje, 100);
+  assert.equal(auto.graduado, true);
+});
+
+test('Fase 13.1: bloque de foco irrepetible (interrumpido no se recupera; nueva tanda suma tanda+1)', () => {
+  const r1 = iniciarBloqueFoco([], { id: 'b1', duracionMin: 25, ahora: 1000 });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.bloque.tanda, 1);
+
+  const rInt = interrumpirBloqueFoco(r1.bloques, 'b1', { ahora: 2000 });
+  assert.equal(rInt.bloque.estado, 'interrumpido');
+  assert.equal(rInt.bloque.recuperable, false);
+
+  const rCompInt = completarBloqueFoco(rInt.bloques, 'b1', { ahora: 3000 });
+  assert.equal(rCompInt.ok, false);
+  assert.equal(rCompInt.codigo, 'BLOQUE_INTERRUMPIDO');
+
+  const r2 = iniciarBloqueFoco(rInt.bloques, { id: 'b2', duracionMin: 50, ahora: 4000 });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.bloque.tanda, 2);
+  const rComp2 = completarBloqueFoco(r2.bloques, 'b2', { ahora: 5000 });
+  assert.equal(rComp2.ok, true);
+  assert.equal(rComp2.bloque.estado, 'completado');
+});
+
+test('Fase 13.1: récords personales, insightSemanal (desde semana 3) y debeDispararNotificaciones (NLM + hábitos)', () => {
+  const rec = calcularRecordsPersonales({
+    cierresSemanales: [{ cumplimientoPct: 75 }, { cumplimientoPct: 92 }],
+    registrosDias: [
+      { fecha: '2027-01-04', estado: 'cumplido' },
+      { fecha: '2027-01-05', estado: 'tmv' },
+      { fecha: '2027-01-06', estado: 'cumplido' },
+    ],
+    tareas: [
+      { id: 'a1', fecha: '2027-01-05', estado: 'hecha', cantidad: 4 },
+      { id: 'a2', fecha: '2027-01-05', estado: 'hecha', cantidad: 3 },
+      { id: 'a3', fecha: '2027-01-06', estado: 'hecha', cantidad: 2 },
+    ],
+  });
+  assert.equal(rec.mejorSemanaPct, 92);
+  assert.equal(rec.rachaMasLarga, 3);
+  assert.deepEqual(rec.masUnidadesEnUnDia, { fecha: '2027-01-05', unidades: 7 });
+
+  const regDiasInsight = [
+    { fecha: '2027-01-04', estado: 'cumplido', energia: 3 },
+    { fecha: '2027-01-05', estado: 'cumplido', energia: 3 },
+    { fecha: '2027-01-06', estado: 'fallado', energia: 1 },
+    { fecha: '2027-01-07', estado: 'fallado', energia: 2 },
+  ];
+  assert.equal(insightSemanal({ registrosDias: regDiasInsight, semanaActual: 2 }).disponible, false);
+  const ins3 = insightSemanal({ registrosDias: regDiasInsight, semanaActual: 3 });
+  assert.equal(ins3.disponible, true);
+  assert.match(ins3.texto, /100% vs 0%/);
+
+  // Notificaciones: NLM domingo + hábito en horario + hábito pospuesto
+  const dom = new Date('2027-01-10T20:30:00-03:00');
+  const avisos = debeDispararNotificaciones({
+    habitos: [
+      { id: 'h1', nombre: 'Leer', accion: 'Leo 10 min', horaRecordatorio: '20:00', pospuestoHasta: null },
+      { id: 'h2', nombre: 'Agua', accion: 'Tomo agua', horaRecordatorio: '11:00', pospuestoHasta: dom.getTime() - 1000 },
+      { id: 'h3', nombre: 'Ya hecho', accion: 'X', horaRecordatorio: '10:00' },
+    ],
+    registrosHoy: [{ habitoId: 'h3', estado: 'hecho' }],
+    suscripcion: { enviosHoyFecha: '2027-01-10', enviosHoy: { bloque_roca: '2027-01-10' } },
+    ahora: dom,
+  });
+  const tipos = avisos.map((a) => a.tipo);
+  assert.ok(!tipos.includes('nlm_roca')); // ya enviado hoy
+  assert.ok(tipos.includes('nlm_corte'));
+  assert.ok(tipos.includes('nlm_domingo'));
+  const avHab1 = avisos.find((a) => a.habitoId === 'h1');
+  assert.equal(avHab1.silent, true);
+  assert.equal(avHab1.renotify, false);
+  assert.equal(avHab1.actions.length, 2);
+  assert.ok(avisos.some((a) => a.habitoId === 'h2' && a.fuePospuesto));
 });

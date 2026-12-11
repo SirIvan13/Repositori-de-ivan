@@ -1,6 +1,7 @@
 import {
   MAX_ACCIONES_SEMANALES_META,
   agregarTareaDiaria,
+  calcularRecordsPersonales,
   cerrarSemana,
   crearHabito,
   esMetricaControlable,
@@ -8,6 +9,7 @@ import {
   eventosCelebracion,
   generarRuta,
   inferirTrimestre,
+  insightSemanal,
   marcarHighlight,
   moverPaso,
   progresoAnio,
@@ -22,8 +24,8 @@ import {
 import {
   abrirBottomSheet,
   esMovimientoReducido,
-  lanzarConfeti,
-  renderMascotaSVG,
+  mostrarCelebracionLottie,
+  reproducirLottie,
   tocarSonido,
 } from '/fx.js';
 
@@ -484,6 +486,8 @@ function crearBorradorInicial() {
     eventoSubmetas: ['Aprender algo de la empresa', 'Explicar un proyecto', 'Defender un punto', 'Probar otra actitud'],
     pasosPreview: null,
     tmvQ1: 'Enviar 1 CV por internet',
+    identidadQ1: '',
+    woopQ1: { obstaculo: '', planSiEntonces: '' },
     avisoMetricaMostrado: false,
     esDemo: false,
   };
@@ -519,6 +523,11 @@ function crearBorradorEjemplo() {
     eventoSubmetas: ['Aprender algo de la empresa', 'Explicar un proyecto', 'Defender un punto', 'Probar otra actitud'],
     pasosPreview: null,
     tmvQ1: 'Enviar 1 CV por internet',
+    identidadQ1: 'Una persona constante que avanza cada semana',
+    woopQ1: {
+      obstaculo: 'Llego cansado a la tarde',
+      planSiEntonces: 'Si llego cansado, entonces hago mi mínimo de 1 CV antes de descansar',
+    },
     avisoMetricaMostrado: false,
     esDemo: true,
   };
@@ -590,7 +599,7 @@ function renderAsistente(root, ctx) {
     card.insertAdjacentHTML(
       'beforeend',
       `
-      ${renderMascotaSVG('saluda', '¡Armemos tu año paso a paso en menos de 3 minutos!')}
+      <div class="muted" style="margin-bottom:8px;">¡Armemos tu año paso a paso en menos de 3 minutos!</div>
       <h2 style="margin-bottom:12px;">¿Cómo querés que sea tu año?</h2>
       `
     );
@@ -1124,9 +1133,10 @@ function renderAsistente(root, ctx) {
   } else if (paso === 7) {
     const q1 = draft.seleccionadas[0];
     const sugTmv = draft.tmvQ1 || `Hacer 1 ${q1.unidad || 'acción'} de ${q1.titulo}`;
+    if (!draft.woopQ1) draft.woopQ1 = { obstaculo: '', planSiEntonces: '' };
     card.insertAdjacentHTML(
       'beforeend',
-      `${renderMascotaSVG('animo', 'Un día difícil también cuenta si cumplís tu mínimo.')}
+      `<div class="muted" style="margin-bottom:8px;">Un día difícil también cuenta si cumplís tu mínimo.</div>
        <h2 style="margin-bottom:8px;">¿Cuál es tu mínimo en un día malo?</h2>
        <div class="muted" style="margin-bottom:12px;">Tu mínimo: la versión más chica que igual cuenta para no cortar tu racha.</div>`
     );
@@ -1137,6 +1147,77 @@ function renderAsistente(root, ctx) {
       draft.tmvQ1 = inp.value;
       guardarDraftWizard(draft);
     });
+
+    const idWrap = document.createElement('div');
+    idWrap.className = 'row-card';
+    idWrap.style.marginTop = '16px';
+    idWrap.innerHTML = `<div class="item-title" style="margin-bottom:4px;">Identidad y plan ante obstáculos (opcional)</div>
+      <div class="muted" style="margin-bottom:8px;">Cada acción suma un voto hacia quién querés ser.</div>`;
+    const idChips = document.createElement('div');
+    idChips.className = 'chips-grid';
+    for (const idOp of [
+      'Una persona constante',
+      'Alguien que cumple su palabra',
+      'Un profesional enfocado',
+      'Alguien que cuida su energía',
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `chip-btn ${draft.identidadQ1 === idOp ? 'selected' : ''}`;
+      b.textContent = idOp;
+      b.addEventListener('click', () => {
+        draft.identidadQ1 = draft.identidadQ1 === idOp ? '' : idOp;
+        guardarDraftWizard(draft);
+        ctx.render();
+      });
+      idChips.appendChild(b);
+    }
+    const inpId = document.createElement('input');
+    inpId.type = 'text';
+    inpId.style.marginTop = '8px';
+    inpId.placeholder = 'Identidad (ej. Una persona disciplinada)';
+    inpId.value = draft.identidadQ1 || '';
+    inpId.addEventListener('input', () => {
+      draft.identidadQ1 = inpId.value;
+      guardarDraftWizard(draft);
+    });
+
+    const woopObsLbl = document.createElement('div');
+    woopObsLbl.className = 'muted';
+    woopObsLbl.style.marginTop = '12px';
+    woopObsLbl.textContent = '¿Qué obstáculo suele frenarte? (WOOP)';
+    const obsChips = document.createElement('div');
+    obsChips.className = 'chips-grid';
+    obsChips.style.marginTop = '8px';
+    const SUG_WOOP = [
+      { obs: 'Postergo al empezar', plan: 'Si me trabo, entonces hago solo 5 minutos de la Roca' },
+      { obs: 'Llego cansado a la tarde', plan: 'Si llego cansado, entonces cumplo mi mínimo antes de sentarme' },
+      { obs: 'Me distraigo con el celular', plan: 'Si miro redes, entonces dejo el celular lejos y arranco 1 bloque' },
+    ];
+    for (const item of SUG_WOOP) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `chip-btn ${draft.woopQ1.obstaculo === item.obs ? 'selected' : ''}`;
+      b.textContent = item.obs;
+      b.addEventListener('click', () => {
+        draft.woopQ1 = { obstaculo: item.obs, planSiEntonces: item.plan };
+        guardarDraftWizard(draft);
+        ctx.render();
+      });
+      obsChips.appendChild(b);
+    }
+    const inpPlanWoop = document.createElement('input');
+    inpPlanWoop.type = 'text';
+    inpPlanWoop.style.marginTop = '8px';
+    inpPlanWoop.placeholder = 'Si [obstáculo], entonces [acción mínima]';
+    inpPlanWoop.value = draft.woopQ1.planSiEntonces || '';
+    inpPlanWoop.addEventListener('input', () => {
+      draft.woopQ1.planSiEntonces = inpPlanWoop.value;
+      guardarDraftWizard(draft);
+    });
+
+    idWrap.append(idChips, inpId, woopObsLbl, obsChips, inpPlanWoop);
+
     const nav = document.createElement('div');
     nav.className = 'actions';
     nav.style.marginTop = '16px';
@@ -1147,7 +1228,7 @@ function renderAsistente(root, ctx) {
         avanzar(8);
       }, 'primary')
     );
-    card.append(inp, nav);
+    card.append(inp, idWrap, nav);
   } else if (paso === 8) {
     card.insertAdjacentHTML(
       'beforeend',
@@ -1190,7 +1271,7 @@ function renderAsistente(root, ctx) {
   } else {
     card.insertAdjacentHTML(
       'beforeend',
-      `${renderMascotaSVG('festeja', '¡Tu año está listo! Ya sabés qué hacer hoy.')}
+      `<div class="muted" style="margin-bottom:8px;">Ya sabés qué hacer hoy.</div>
        <h2 style="margin-bottom:8px;">¡Tu año está listo!</h2>`
     );
     const cad = document.createElement('div');
@@ -1201,7 +1282,13 @@ function renderAsistente(root, ctx) {
       r.innerHTML = `<div class="section-head" style="margin-bottom:0;"><span class="goal-badge goal-${m.color || 'blue'}">Q${idx + 1}</span><b>${m.icono || '🎯'} ${m.titulo}</b></div>${m.eslabon ? `<div class="muted">Por qué ahora: ${m.eslabon}</div>` : ''}`;
       cad.appendChild(r);
     });
-    if (!esMovimientoReducido()) lanzarConfeti(900);
+    if (!esMovimientoReducido()) {
+      mostrarCelebracionLottie({
+        nombre: 'fin-anio',
+        titulo: '¡Tu año está listo!',
+        subtitulo: 'Ya sabés qué hacer hoy.',
+      });
+    }
 
     const btnEmpezar = document.createElement('button');
     btnEmpezar.type = 'button';
@@ -1251,6 +1338,13 @@ function renderAsistente(root, ctx) {
           color: m.color || null,
           icono: m.icono || null,
           eslabon: m.eslabon || '',
+          identidad: idx === 0 ? (draft.identidadQ1 || '').trim() : '',
+          woop: idx === 0 && draft.woopQ1 && (draft.woopQ1.obstaculo || draft.woopQ1.planSiEntonces)
+            ? {
+                obstaculo: (draft.woopQ1.obstaculo || '').trim(),
+                planSiEntonces: (draft.woopQ1.planSiEntonces || '').trim(),
+              }
+            : null,
           activa: true,
         });
         if (rM.ok) {
@@ -1317,44 +1411,24 @@ function renderAsistente(root, ctx) {
   root.appendChild(card);
 }
 
-function renderAnimacionCierre(root, mensaje, subtitulo, onDone) {
+function renderAnimacionCierre(root, mensaje, subtitulo, onDone, nombreLottie = 'fin-semana') {
   const reduce = esMovimientoReducido();
-  const size = 80;
-  const sw = 7;
-  const r = (size - sw) / 2;
-  const c = 2 * Math.PI * r;
 
   const card = document.createElement('article');
   card.className = 'card cierre-anim';
   card.innerHTML = `
-    ${renderMascotaSVG('festeja', subtitulo || '¡Bien ahí! Todo guardado para la próxima semana.')}
-    <div class="ring-wrap">
-      <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-        <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" />
-        <circle id="anim-ring-fg" class="ring-fg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${reduce ? '0' : c.toFixed(2)}" />
-      </svg>
-      <span class="ring-text">✓</span>
-    </div>
+    <div class="muted" style="margin-bottom:8px;">${subtitulo || '¡Bien ahí! Todo guardado para la próxima semana.'}</div>
+    <div class="lottie-box"></div>
     <h2>${mensaje}</h2>
   `;
   const btn = ctxBotonContinuar(onDone);
   card.appendChild(btn);
   root.appendChild(card);
 
-  if (!reduce) {
-    lanzarConfeti(1000);
-    const fg = card.querySelector('#anim-ring-fg');
-    if (fg) {
-      fg.style.transition = 'stroke-dashoffset 1100ms ease';
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          fg.style.strokeDashoffset = '0';
-        });
-      });
-    }
-  }
+  const lottieBox = card.querySelector('.lottie-box');
+  reproducirLottie({ container: lottieBox, nombre: nombreLottie, loop: false });
 
-  setTimeout(onDone, reduce ? 400 : 1200);
+  setTimeout(onDone, reduce ? 500 : 1500);
 }
 
 function ctxBotonContinuar(onDone) {
@@ -1408,7 +1482,7 @@ function renderAgendaDomingo(root, ctx) {
 
   const card = document.createElement('article');
   card.className = 'card';
-  card.insertAdjacentHTML('beforeend', renderMascotaSVG('saluda', 'Momento de cerrar y dejar lista la próxima semana.'));
+  card.insertAdjacentHTML('beforeend', '<div class="muted" style="margin-bottom:8px;">Momento de cerrar y dejar lista la próxima semana.</div>');
 
   const head = document.createElement('div');
   head.className = 'section-head';
@@ -1438,6 +1512,27 @@ function renderAgendaDomingo(root, ctx) {
     });
     const c = preview.cumplimiento;
     const pctTxt = c.porcentaje === null ? 'sin datos' : `${c.porcentaje}%`;
+    const insight = insightSemanal({
+      registrosDias: ctx.state.registrosDias || [],
+      cierresSemanales: ctx.state.cierresSemanales || [],
+      semanaActual: semInfo.semana,
+    });
+    const records = calcularRecordsPersonales({
+      cierresSemanales: ctx.state.cierresSemanales || [],
+      registrosDias: ctx.state.registrosDias || [],
+      tareas: ctx.state.tareas || [],
+    });
+    const recordsHtml = `
+      <div class="row-card">
+        <div class="item-title" style="margin-bottom:4px;">Tus récords personales</div>
+        <div class="muted">
+          Mejor semana: ${records.mejorSemanaPct !== null ? `${records.mejorSemanaPct}%` : 'sin datos'}
+          · Racha más larga: ${records.rachaMasLarga} días
+          ${records.masUnidadesEnUnDia ? `· Más unidades en un día: ${records.masUnidadesEnUnDia.unidades}` : ''}
+        </div>
+      </div>
+      ${insight.disponible ? `<div class="row-card"><div class="item-title">Observación semanal</div><div class="muted">${insight.texto}</div></div>` : ''}
+    `;
     const box = document.createElement('div');
     box.className = 'stack';
     box.innerHTML = `
@@ -1449,6 +1544,7 @@ function renderAgendaDomingo(root, ctx) {
         </div>
         <div class="muted">Lo que quede sin marcar al cerrar cuenta como no hecho.</div>
       </div>
+      ${recordsHtml}
       <label class="field">
         <span class="field-label">Obstáculo principal de la semana</span>
         <input id="dom-obstaculo" type="text" placeholder="Ej. Me faltó tiempo por imprevistos a la tarde" value="${obstaculoDomingo}" />
@@ -1929,6 +2025,11 @@ function renderCierreTrimestre(root, ctx) {
   acts.style.marginTop = '12px';
   acts.append(
     ctx.crearBotonSimple(`Detallar ruta Q${trimDet.trimestre}`, () => {
+      mostrarCelebracionLottie({
+        nombre: 'fin-trimestre',
+        titulo: `Q${semInfo.trimestre} cerrado`,
+        subtitulo: `Empezás a detallar Q${trimDet.trimestre}`,
+      });
       if (metaSig) rutaMetaIdActiva = metaSig.id;
       modoForzado = 'editor_ruta';
       ctx.render();

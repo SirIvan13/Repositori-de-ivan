@@ -152,7 +152,19 @@ export function cambiarEstadoTarea(tareas = [], tareaId, nuevoEstado) {
 /**
  * RN004: Valida y crea un hábito con hábito previo + disparador de rutina existente + acción.
  */
-export function crearHabito({ id, nombre, habitoPrevio, disparadorRutina, accion, versionMinima = '', metaId = null }) {
+export function crearHabito({
+  id,
+  nombre,
+  habitoPrevio,
+  disparadorRutina,
+  accion,
+  versionMinima = '',
+  metaId = null,
+  diasCumplidosTotal = 0,
+  graduadoEn = null,
+  horaRecordatorio = null,
+  pospuestoHasta = null,
+}) {
   const nombreLimpio = (nombre || '').trim();
   const previoLimpio = (habitoPrevio || '').trim();
   const disparadorLimpio = (disparadorRutina || '').trim();
@@ -170,6 +182,12 @@ export function crearHabito({ id, nombre, habitoPrevio, disparadorRutina, accion
     };
   }
 
+  const horaRec = horaRecordatorio ? String(horaRecordatorio).trim() : null;
+  if (horaRec && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(horaRec)) {
+    return { ok: false, codigo: 'HABITO_INVALIDO', error: 'horaRecordatorio debe tener formato HH:MM válido.' };
+  }
+  const diasTot = Math.max(0, Number(diasCumplidosTotal) || 0);
+
   const disparadorSinSi = disparadorLimpio.replace(/^si\s+/i, '');
   const accionSinEntonces = accionLimpia.replace(/^entonces\s+/i, '');
   const tmvLimpia = (versionMinima || '').trim() || accionSinEntonces;
@@ -185,6 +203,10 @@ export function crearHabito({ id, nombre, habitoPrevio, disparadorRutina, accion
       versionMinima: tmvLimpia,
       metaId: metaId || null,
       reglaSiEntonces: `Si ${disparadorSinSi}, entonces ${accionSinEntonces}`,
+      diasCumplidosTotal: diasTot,
+      graduadoEn: graduadoEn ? String(graduadoEn).trim() : null,
+      horaRecordatorio: horaRec,
+      pospuestoHasta: pospuestoHasta ? Number(pospuestoHasta) : null,
       estadoHoy: 'pendiente',
     },
   };
@@ -405,6 +427,8 @@ export function validarMeta12S(metasExistentes = [], {
   color = null,
   icono = null,
   eslabon = '',
+  identidad = '',
+  woop = null,
   activa = true,
 }) {
   const tituloLimpio = (titulo || '').trim();
@@ -507,6 +531,14 @@ export function validarMeta12S(metasExistentes = [], {
       color: color ? String(color).trim() : null,
       icono: icono ? String(icono).trim() : null,
       eslabon: String(eslabon || '').trim().slice(0, 60),
+      identidad: String(identidad || '').trim().slice(0, 80),
+      woop:
+        woop && typeof woop === 'object' && (woop.obstaculo || woop.planSiEntonces)
+          ? {
+              obstaculo: String(woop.obstaculo || '').trim(),
+              planSiEntonces: String(woop.planSiEntonces || '').trim(),
+            }
+          : null,
       activa: Boolean(activa),
     },
   };
@@ -1689,4 +1721,344 @@ export function sugerirRocaHoy({ paso = null, tareas = [], diaSemana = 1 } = {})
     pasoId: paso.id,
     metaId: paso.metaId || null,
   };
+}
+
+// ---------------- FASE 13: METODOLOGÍA v2.0 + NOTIFICACIONES (NLM + HÁBITOS) ----------------
+
+export const OBJETIVO_AUTOMATIZACION_DIAS = 66;
+
+export const CONFIG_NOTIF_DEFAULT = {
+  id: 'default',
+  bloqueRoca: { activo: true, hora: '08:30' },
+  horaCorte: { activo: true, hora: '20:00' },
+  domingo: { activo: true, hora: '19:00' },
+};
+
+/**
+ * 13.1: Segmentos de progreso por meta activa sin mezclar colores.
+ */
+export function segmentosAnilloPorMeta({ metas = [], tareas = [], habitos = [], pasos = [] } = {}) {
+  const metasActivas = metas.filter((m) => !m.deleted && m.activa !== false);
+  const tareasActivas = tareas.filter((t) => !t.deleted && t.estado !== 'no_hacer');
+  const pasosMetaMap = new Map(pasos.filter((p) => !p.deleted).map((p) => [p.id, p.metaId]));
+
+  let totalPlanificadas = 0;
+  let totalHechas = 0;
+  const segmentos = [];
+
+  for (const m of metasActivas) {
+    const tMeta = tareasActivas.filter(
+      (t) => t.metaId === m.id || (t.pasoId && pasosMetaMap.get(t.pasoId) === m.id)
+    );
+    const hMeta = habitos.filter((h) => !h.deleted && h.metaId === m.id);
+    const planificadas = tMeta.length + hMeta.length;
+    const hechas =
+      tMeta.filter((t) => t.estado === 'hecha').length +
+      hMeta.filter((h) => (h.estadoHoy || h.estado) === 'hecho').length;
+
+    if (planificadas > 0) {
+      totalPlanificadas += planificadas;
+      totalHechas += hechas;
+      segmentos.push({
+        metaId: m.id,
+        titulo: m.titulo,
+        color: m.color || 'blue',
+        hechas,
+        planificadas,
+        porcentaje: Math.round((hechas / planificadas) * 100),
+      });
+    }
+  }
+
+  return { totalPlanificadas, totalHechas, segmentos };
+}
+
+/**
+ * 13.1: Planilla mensual con hasta 3 colores de meta y su brillo (0..1), sin mezclarlos.
+ */
+export function intensidadMensualDia({ metas = [], tareasDia = [], habitosDia = [] } = {}) {
+  const { segmentos } = segmentosAnilloPorMeta({
+    metas,
+    tareas: tareasDia,
+    habitos: habitosDia,
+  });
+  return segmentos.slice(0, 3).map((s) => ({
+    metaId: s.metaId,
+    color: s.color,
+    brillo: Number((s.hechas / Math.max(1, s.planificadas)).toFixed(2)),
+  }));
+}
+
+/**
+ * 13.1: Barra de automatización de 66 días (Lally et al., 2010).
+ */
+export function progresoAutomatizacion(habito, registrosHabito = []) {
+  const unicos = new Set();
+  if (habito?.id) {
+    for (const r of registrosHabito) {
+      if (!r.deleted && r.habitoId === habito.id && r.estado === 'hecho' && r.fecha) {
+        unicos.add(r.fecha);
+      }
+    }
+  }
+  const dias = Math.max(unicos.size, Number(habito?.diasCumplidosTotal) || 0);
+  const porcentaje = Math.min(100, Math.round((dias / OBJETIVO_AUTOMATIZACION_DIAS) * 100));
+  const graduado = Boolean(habito?.graduadoEn || dias >= OBJETIVO_AUTOMATIZACION_DIAS);
+  return { dias, objetivo: OBJETIVO_AUTOMATIZACION_DIAS, porcentaje, graduado };
+}
+
+/**
+ * 13.1: Bloque de foco irrepetible para la Roca. Un bloque interrumpido NO se recupera.
+ */
+export function iniciarBloqueFoco(bloques = [], { duracionMin = 25, ahora = Date.now(), id } = {}) {
+  if (bloques.some((b) => b.estado === 'en_curso')) {
+    return { ok: false, codigo: 'BLOQUE_EN_CURSO', error: 'Ya hay un bloque de foco en curso.' };
+  }
+  const maxTanda = bloques.reduce((mx, b) => Math.max(mx, Number(b.tanda) || 0), 0);
+  const dur = Number(duracionMin) === 50 ? 50 : 25;
+  const bloque = {
+    id: id || crypto.randomUUID(),
+    inicio: ahora,
+    duracionMin: dur,
+    estado: 'en_curso',
+    tanda: maxTanda + 1,
+    recuperable: true,
+  };
+  return { ok: true, bloque, bloques: [...bloques, bloque] };
+}
+
+export function interrumpirBloqueFoco(bloques = [], bloqueId = null, { ahora = Date.now() } = {}) {
+  let target = null;
+  const next = bloques.map((b) => {
+    const match = bloqueId ? b.id === bloqueId : b.estado === 'en_curso';
+    if (match && b.estado === 'en_curso') {
+      target = { ...b, estado: 'interrumpido', fin: ahora, recuperable: false };
+      return target;
+    }
+    return b;
+  });
+  return { ok: Boolean(target), bloque: target, bloques: next };
+}
+
+export function completarBloqueFoco(bloques = [], bloqueId = null, { ahora = Date.now() } = {}) {
+  const existente = bloqueId
+    ? bloques.find((b) => b.id === bloqueId)
+    : bloques.find((b) => b.estado === 'en_curso');
+  if (!existente) {
+    return { ok: false, codigo: 'BLOQUE_NO_ENCONTRADO', error: 'No se encontró el bloque de foco.' };
+  }
+  if (existente.estado === 'interrumpido' || existente.recuperable === false) {
+    return {
+      ok: false,
+      codigo: 'BLOQUE_INTERRUMPIDO',
+      error: 'Un bloque interrumpido no se recupera ni reanuda; iniciá una nueva tanda.',
+    };
+  }
+  if (existente.estado === 'completado') {
+    return { ok: true, bloque: existente, bloques };
+  }
+  let target = null;
+  const next = bloques.map((b) => {
+    if (b.id === existente.id) {
+      target = { ...b, estado: 'completado', fin: ahora };
+      return target;
+    }
+    return b;
+  });
+  return { ok: true, bloque: target, bloques: next };
+}
+
+/**
+ * 13.1: Récords personales comparándose solo consigo mismo (mejor semana, racha más larga, más unidades/día).
+ */
+export function calcularRecordsPersonales({ cierresSemanales = [], registrosDias = [], tareas = [] } = {}) {
+  const cierresVal = cierresSemanales.filter((c) => !c.deleted && typeof c.cumplimientoPct === 'number');
+  const mejorSemanaPct = cierresVal.length > 0
+    ? cierresVal.reduce((mx, c) => Math.max(mx, c.cumplimientoPct), 0)
+    : null;
+
+  const ordenados = [...registrosDias]
+    .filter((d) => !d.deleted && d.fecha && d.estado !== 'pendiente')
+    .sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  let rachaMasLarga = 0;
+  for (let i = 0; i < ordenados.length; i++) {
+    const r = rachaFlexible(ordenados.slice(0, i + 1)).rachaActual;
+    if (r > rachaMasLarga) rachaMasLarga = r;
+  }
+
+  const porDia = new Map();
+  for (const t of tareas) {
+    if (t.deleted || t.estado !== 'hecha' || !t.fecha) continue;
+    porDia.set(t.fecha, (porDia.get(t.fecha) || 0) + Math.max(1, Number(t.cantidad) || 1));
+  }
+  let bestFecha = null;
+  let bestUnid = 0;
+  for (const [fecha, unidades] of porDia.entries()) {
+    if (unidades > bestUnid) {
+      bestUnid = unidades;
+      bestFecha = fecha;
+    }
+  }
+
+  return {
+    mejorSemanaPct,
+    rachaMasLarga,
+    masUnidadesEnUnDia: { fecha: bestFecha, unidades: bestUnid },
+  };
+}
+
+/**
+ * 13.1: 1 insight simple desde la semana 3 combinando cierre nocturno y cumplimiento.
+ */
+export function insightSemanal({ registrosDias = [], cierresSemanales = [], semanaActual = 1 } = {}) {
+  const cierresCount = cierresSemanales.filter((c) => !c.deleted).length;
+  if (Number(semanaActual) < 3 && cierresCount < 2) {
+    return { disponible: false, texto: null };
+  }
+
+  const diasVal = registrosDias.filter((d) => !d.deleted && d.estado !== 'pendiente');
+  const conEnergia = diasVal.filter((d) => Number(d.energia) >= 1 && Number(d.energia) <= 3);
+  if (conEnergia.length >= 4) {
+    const altos = conEnergia.filter((d) => Number(d.energia) === 3);
+    const bajos = conEnergia.filter((d) => Number(d.energia) <= 2);
+    if (altos.length > 0 && bajos.length > 0) {
+      const pct = (arr) =>
+        Math.round((arr.filter((d) => d.estado === 'cumplido' || d.estado === 'tmv').length / arr.length) * 100);
+      return {
+        disponible: true,
+        texto: `Los días con energía alta cumpliste ${pct(altos)}% vs ${pct(bajos)}% en los de energía baja.`,
+      };
+    }
+  }
+
+  const conRitual = diasVal.filter((d) => d.ritualNocturno && d.ritualNocturno !== 'nada' && (!Array.isArray(d.ritualNocturno) || (d.ritualNocturno.length > 0 && !d.ritualNocturno.includes('nada'))));
+  const sinRitual = diasVal.filter((d) => d.ritualNocturno === 'nada' || (Array.isArray(d.ritualNocturno) && d.ritualNocturno.includes('nada')));
+  if (conRitual.length >= 2 && sinRitual.length >= 2) {
+    const pct = (arr) =>
+      Math.round((arr.filter((d) => d.estado === 'cumplido' || d.estado === 'tmv').length / arr.length) * 100);
+    return {
+      disponible: true,
+      texto: `Con ritual nocturno cumpliste ${pct(conRitual)}% vs ${pct(sinRitual)}% sin ritual.`,
+    };
+  }
+
+  return { disponible: false, texto: null };
+}
+
+/**
+ * 13.1 / RN007 (SRS v3.2): Decide qué notificaciones disparar ahora (3 avisos NLM + hábitos en horario pactado).
+ */
+export function debeDispararNotificaciones({
+  config = CONFIG_NOTIF_DEFAULT,
+  habitos = [],
+  registrosHoy = [],
+  suscripcion = {},
+  ahora = new Date(),
+  timezone = 'America/Argentina/Buenos_Aires',
+} = {}) {
+  const fechaHoy = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(ahora);
+
+  const horaActual = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(ahora);
+
+  const shortDia = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(ahora);
+  const diaSemana = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[shortDia] ?? 1;
+  const ahoraMs = ahora instanceof Date ? ahora.getTime() : Number(ahora);
+
+  const cfg = {
+    bloqueRoca: { ...CONFIG_NOTIF_DEFAULT.bloqueRoca, ...(config?.bloqueRoca || {}) },
+    horaCorte: { ...CONFIG_NOTIF_DEFAULT.horaCorte, ...(config?.horaCorte || {}) },
+    domingo: { ...CONFIG_NOTIF_DEFAULT.domingo, ...(config?.domingo || {}) },
+  };
+  const enviosHoy = suscripcion.enviosHoyFecha === fechaHoy && suscripcion.enviosHoy ? suscripcion.enviosHoy : {};
+  const avisos = [];
+
+  if (cfg.bloqueRoca.activo && cfg.bloqueRoca.hora && horaActual >= cfg.bloqueRoca.hora && !enviosHoy.bloque_roca) {
+    avisos.push({
+      clave: 'bloque_roca',
+      tipo: 'nlm_roca',
+      marcaEnvio: fechaHoy,
+      silent: false,
+      renotify: false,
+      tag: 'p12s-roca',
+      title: 'Planificador 12S — Bloque de Roca',
+      body: 'Es hora de tu bloque de la Roca. Tocá para empezar.',
+      url: '/?vista=hoy',
+      actions: [],
+    });
+  }
+
+  if (cfg.horaCorte.activo && cfg.horaCorte.hora && horaActual >= cfg.horaCorte.hora && !enviosHoy.hora_corte) {
+    avisos.push({
+      clave: 'hora_corte',
+      tipo: 'nlm_corte',
+      marcaEnvio: fechaHoy,
+      silent: true,
+      renotify: false,
+      tag: 'p12s-corte',
+      title: 'Planificador 12S — Cierre del día',
+      body: 'Hora de corte: cerrá tu día en 1 toque y prepará mañana.',
+      url: '/?vista=hoy',
+      actions: [],
+    });
+  }
+
+  if (diaSemana === 0 && cfg.domingo.activo && cfg.domingo.hora && horaActual >= cfg.domingo.hora && !enviosHoy.domingo) {
+    avisos.push({
+      clave: 'domingo',
+      tipo: 'nlm_domingo',
+      marcaEnvio: fechaHoy,
+      silent: false,
+      renotify: false,
+      tag: 'p12s-domingo',
+      title: 'Planificador 12S — Revisión semanal',
+      body: 'Es hora de revisar tu semana y dejar lista la próxima.',
+      url: '/?vista=plan',
+      actions: [],
+    });
+  }
+
+  const hechosHoy = new Set(
+    registrosHoy.filter((r) => !r.deleted && r.estado === 'hecho').map((r) => r.habitoId)
+  );
+
+  for (const h of habitos) {
+    if (h.deleted || hechosHoy.has(h.id)) continue;
+    const clave = `hab_${h.id}`;
+    const posp = h.pospuestoHasta ? Number(h.pospuestoHasta) : null;
+    const disparaPospuesto = Boolean(posp && ahoraMs >= posp && enviosHoy[clave] !== `posp_${posp}`);
+    const disparaHorario = Boolean(h.horaRecordatorio && horaActual >= h.horaRecordatorio && !enviosHoy[clave]);
+
+    if (disparaPospuesto || disparaHorario) {
+      avisos.push({
+        clave,
+        tipo: 'habito',
+        habitoId: h.id,
+        marcaEnvio: disparaPospuesto ? `posp_${posp}` : fechaHoy,
+        fuePospuesto: disparaPospuesto,
+        silent: true,
+        renotify: false,
+        tag: `p12s-hab-${h.id}`,
+        title: `Hábito: ${h.nombre}`,
+        body: h.reglaSiEntonces || h.accion,
+        url: `/?vista=hoy&habito=${encodeURIComponent(h.id)}`,
+        actions: [
+          { action: 'hecho', title: 'Hecho' },
+          { action: 'posponer_15', title: 'Posponer 15 min' },
+        ],
+      });
+    }
+  }
+
+  return avisos;
 }

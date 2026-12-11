@@ -3,10 +3,11 @@ import {
   inferirTrimestre,
   obtenerTareasActivas,
   progresoPaso,
+  segmentosAnilloPorMeta,
   semanaDelTrimestre,
   trimestreDetallable,
 } from '/domain/reglas.js';
-import { renderMascotaSVG } from '/fx.js';
+import { renderAnilloSegmentadoSVG } from '/fx.js';
 
 let diaSeleccionado = null;
 let objetivoExpandidoId = null;
@@ -52,6 +53,8 @@ export function renderSemana(ctx) {
 
   const habitosActivos = ctx.state.habitos.filter((h) => !h.deleted);
   const fechasSemana = [];
+  const tareasSemanaAll = [];
+  const habitosSemanaAll = [];
   let diasCumplidos = 0;
   for (let i = 0; i < 7; i++) {
     const f = sumarDiasISO(lunes, i);
@@ -64,6 +67,8 @@ export function renderSemana(ctx) {
         .map((r) => [r.habitoId, r.estado])
     );
     const habsDia = habitosActivos.map((h) => ({ ...h, estadoHoy: regsDia.get(h.id) || 'pendiente' }));
+    tareasSemanaAll.push(...tareasDia);
+    habitosSemanaAll.push(...habsDia);
     const regDia = ctx.state.registrosDias.find((r) => !r.deleted && r.fecha === f) || null;
 
     const est = estadoDia({ fecha: f, hoy, tareasDia, habitosDia: habsDia, registroDia: regDia });
@@ -82,16 +87,33 @@ export function renderSemana(ctx) {
     grid.appendChild(btn);
   }
 
+  const segSem = segmentosAnilloPorMeta({
+    metas: ctx.state.metas,
+    tareas: tareasSemanaAll,
+    habitos: habitosSemanaAll,
+    pasos: ctx.state.pasosRuta,
+  });
+  const pctSem = Math.round((diasCumplidos / 7) * 100);
   const statRow = document.createElement('div');
-  statRow.className = 'section-head';
-  statRow.style.marginBottom = '10px';
-  statRow.innerHTML = `<span class="stat-giant">${diasCumplidos}/7</span><span class="pill acc">días cumplidos</span>`;
+  statRow.style.display = 'flex';
+  statRow.style.alignItems = 'center';
+  statRow.style.gap = '16px';
+  statRow.style.marginBottom = '12px';
+  statRow.innerHTML = `
+    <div class="ring-sm">${renderAnilloSegmentadoSVG({
+      size: 72,
+      strokeWidth: 7,
+      porcentaje: pctSem,
+      segmentos: segSem.segmentos,
+      textoCentro: `${diasCumplidos}/7`,
+    })}</div>
+    <div class="progress-meta">
+      <div class="stat-giant">${diasCumplidos}/7</div>
+      <div class="muted">días cumplidos</div>
+    </div>
+  `;
 
-  const leyenda = document.createElement('div');
-  leyenda.className = 'muted';
-  leyenda.style.marginTop = '8px';
-  leyenda.textContent = '● cumplido · ◐ mínimo · ○ pendiente · ┄ fallado';
-  cardFranja.append(statRow, grid, leyenda);
+  cardFranja.append(statRow, grid);
   root.appendChild(cardFranja);
 
   // Detalle del día seleccionado
@@ -182,7 +204,7 @@ export function renderSemana(ctx) {
   if (pasosSemana.length === 0) {
     const cardE = document.createElement('article');
     cardE.className = 'card';
-    cardE.innerHTML = `${renderMascotaSVG('saluda', 'Todavía no tenés objetivos semanales cargados para esta semana.')}`;
+    cardE.innerHTML = `<div class="item-title" style="margin-bottom:6px;">Sin objetivos cargados para esta semana</div><div class="muted" style="margin-bottom:10px;">Agregá pasos a tu ruta desde Plan para ver el avance acá.</div>`;
     cardE.appendChild(ctx.crearBotonSimple('Configurar en Plan', () => ctx.mostrarVista('plan'), 'primary'));
     secObj.appendChild(cardE);
   } else {

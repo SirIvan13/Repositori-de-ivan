@@ -2,7 +2,7 @@
 
 **Proyecto:** Sistema Personal de Planeación Semanal y Trimestral *(Planificador 12S)*  
 **Base metodológica:** Plantilla SRS (FITI / Hadad) + Criterio de priorización: *solo entra al MVP lo indispensable que la app puede recordar, automatizar o ayudar a ejecutar*.  
-**Fecha:** 2026-12-11 (v3.0)  
+**Fecha:** 2026-12-11 (v3.2)  
 
 ---
 
@@ -40,7 +40,7 @@
 | **RF-03** | **Tareas del día (máx. 3) + Highlight + "No hacer":** Permitir definir hasta **3 tareas diarias** (siendo una de ellas el **Highlight** principal), vincularlas opcionalmente a `metaId` y `pasoId`, y mover el resto a `"No hacer"`. *(Los hábitos diarios no consumen estos 3 cupos).* | Fusión `03 + 08` (*Essentialism* + *The ONE Thing* + *Make Time*) |
 | **RF-04** | **Hábitos con hábito previo + Si–Entonces + TMV + racha flexible (`RN006`):** Modelar hábitos diarios con hábito previo, regla *"Si [disparador], entonces [acción]"*, `versionMinima` (TMV), modo **Día Difícil** y **racha flexible** (1 día de gracia por semana; muestra días fallados sin culpa ni reproche). | Fusión `09 + 11` + V3 |
 | **RF-05** | **Cierre semanal con puntaje y agenda del domingo:** Calcular cumplimiento semanal (`acciones hechas ÷ acciones planificadas`), registrar obstáculo principal y ejecutar el ritual de 5 pasos del domingo (incluyendo propuestas del motor adaptativo). | `RF-10` + V3 |
-| **RF-06** | **Notificación diaria Web Push desde servidor (`RN007`):** Disparar como máx. 1 notificación diaria a hora configurable con texto corto (Highlight, tareas/hábitos, progreso). Miércoles incluye *"Checkpoint de mitad de semana"* y domingo *"Es hora de planificar la semana"*. | `RF-15` + V3 |
+| **RF-06** | **Notificaciones Web Push (`RN007` v3.2):** 3 avisos clave configurables/desactivables de NLM (inicio del bloque de Roca, hora de corte para cierre del día y revisión semanal del domingo) + notificaciones de hábitos en horario pactado (`silent: true`, `renotify: false`, 1 vez por día salvo pospuesto, con acciones `Hecho`/`Posponer 15 min` en Android/Chrome y apertura directa al hábito en iOS). | `RF-15` + V3.2 |
 | **RF-07** | **Sincronización celular–PC:** Persistir metas, Inbox, tareas, hábitos y check-ins en el backend para que cualquier cambio en PC o celular se refleje en ambos dispositivos. | Nuevo requisito explícito |
 
 ### 3.2. Requerimientos Postergados a v2 (y Eliminados)
@@ -81,3 +81,4 @@
 | 2026-12-10 | 2.0 | Depuración del MVP a 7 RF (fusiones, paso a v2, eliminación de RF-16, sync + Web Push backend explícitos, orden de construcción). | Iván + Antigravity |
 | 2026-12-10 | 2.1 | Agregado RNF-05 (seguridad con SYNC_TOKEN en `/api/*` y `/api/push/*`). | Iván + Antigravity |
 | 2026-12-11 | 3.0 | Actualización V3: RN003 (1 meta/trimestre, máx. 3 acciones semanales), RN006 (racha flexible + TMV), RN007 (miércoles/domingo) y navegación de 5 pestañas. | Iván + Antigravity |
+| 2026-12-11 | 3.2 | Fase 13 (`RN007` v3.2): reemplaza aviso único por 3 avisos NLM configurables + notificaciones de hábitos (`silent`, 1 vez/día o pospuesto, acciones en SW Android/apertura directa iOS); suma identidad, WOOP, 66 días, bloque de foco irrepetible y cierre nocturno. | Iván + Antigravity |

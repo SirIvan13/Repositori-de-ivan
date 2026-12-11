@@ -2,6 +2,7 @@ import {
   agendarEventoPaso,
   estadoPretemporada,
   inferirTrimestre,
+  intensidadMensualDia,
   progresoMes,
   progresoPaso,
   semanaDelTrimestre,
@@ -10,9 +11,10 @@ import {
   valorActualDerivadoMeta,
 } from '/domain/reglas.js';
 import { renderEditorRuta } from '/views/plan.js';
-import { abrirBottomSheet, lanzarConfeti, renderMascotaSVG } from '/fx.js';
+import { COLOR_META_CSS, abrirBottomSheet, lanzarConfeti, renderAnilloSegmentadoSVG } from '/fx.js';
 
 let trimestreSelIdx = null;
+let mesPlanillaIdx = null;
 let editandoRutaEnTrimestre = false;
 let nodoExpandidoId = null;
 
@@ -22,21 +24,13 @@ function sumarDiasISO(fechaStr, dias) {
   return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
-function ringMesHTML(pct, label, sub) {
-  const size = 72;
-  const sw = 7;
-  const r = (size - sw) / 2;
-  const c = 2 * Math.PI * r;
-  const val = pct === null || pct === undefined ? 0 : Math.min(100, Math.max(0, pct));
-  const offset = c * (1 - val / 100);
+function ringMesHTML(pct, label, sub, color = 'blue') {
+  const val = pct === null || pct === undefined ? null : Math.min(100, Math.max(0, pct));
+  const segs = val !== null && val > 0 ? [{ color, fraccion: val / 100 }] : [];
   return `
     <div class="month-item">
       <div class="ring-sm">
-        <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-          <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" />
-          <circle class="ring-fg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
-        </svg>
-        <span class="ring-text">${pct === null ? '—' : `${val}%`}</span>
+        ${renderAnilloSegmentadoSVG({ size: 72, strokeWidth: 7, porcentaje: val, segmentos: segs })}
       </div>
       <div class="item-title" style="font-size:14px;">${label}</div>
       <div class="muted">${sub}</div>
@@ -104,7 +98,6 @@ export function renderTrimestre(ctx) {
     const cardEmpty = document.createElement('article');
     cardEmpty.className = 'card';
     cardEmpty.innerHTML = `
-      ${renderMascotaSVG('saluda', `Todavía no elegiste una meta para Q${slotSel.trimestre} ${slotSel.anio}.`)}
       <h2>Q${slotSel.trimestre} ${slotSel.anio} sin meta activa</h2>
       <p class="muted">Armala en menos de 3 minutos desde el asistente.</p>
     `;
@@ -153,17 +146,86 @@ export function renderTrimestre(ctx) {
   cardHead.appendChild(actMeta);
   root.appendChild(cardHead);
 
-  // 3 círculos de mes (sem 1-4, 5-8, 9-12)
+  // 3 círculos de mes segmentados con color de la meta (sem 1-4, 5-8, 9-12)
   const m1 = progresoMes({ mes: 1, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas });
   const m2 = progresoMes({ mes: 2, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas });
   const m3 = progresoMes({ mes: 3, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas });
+  const colorMeta = meta.color || 'blue';
   const cardMeses = document.createElement('article');
   cardMeses.className = 'card months-grid';
   cardMeses.innerHTML =
-    ringMesHTML(m1.porcentaje, 'Mes 1', 'sem 1–4') +
-    ringMesHTML(m2.porcentaje, 'Mes 2', 'sem 5–8') +
-    ringMesHTML(m3.porcentaje, 'Mes 3', 'sem 9–12');
+    ringMesHTML(m1.porcentaje, 'Mes 1', 'sem 1–4', colorMeta) +
+    ringMesHTML(m2.porcentaje, 'Mes 2', 'sem 5–8', colorMeta) +
+    ringMesHTML(m3.porcentaje, 'Mes 3', 'sem 9–12', colorMeta);
   root.appendChild(cardMeses);
+
+  // Planilla mensual: hasta 3 colores por día con brillo proporcional al cumplimiento
+  const hoyISO = ctx.hoy();
+  if (mesPlanillaIdx === null || mesPlanillaIdx < 0 || mesPlanillaIdx > 2) {
+    const mesActualIdx = new Date().getMonth() % 3;
+    mesPlanillaIdx = slotSel.trimestre === trimDet.trimestre ? mesActualIdx : 0;
+  }
+  const mesNum0 = (slotSel.trimestre - 1) * 3 + mesPlanillaIdx;
+  const NOMBRES_MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const cardPlanilla = document.createElement('article');
+  cardPlanilla.className = 'card';
+  const headPl = document.createElement('div');
+  headPl.className = 'section-head';
+  headPl.innerHTML = `<h2 class="section-label">Planilla mensual · ${NOMBRES_MES[mesNum0]} ${slotSel.anio}</h2>`;
+  const mesTabs = document.createElement('div');
+  mesTabs.className = 'actions-nowrap';
+  ['M1', 'M2', 'M3'].forEach((lbl, idxM) => {
+    mesTabs.appendChild(
+      ctx.crearBotonSimple(lbl, () => {
+        mesPlanillaIdx = idxM;
+        ctx.render();
+      }, idxM === mesPlanillaIdx ? 'star-active' : '')
+    );
+  });
+  headPl.appendChild(mesTabs);
+
+  const calGrid = document.createElement('div');
+  calGrid.className = 'month-cal-grid';
+  for (const dl of ['L', 'M', 'X', 'J', 'V', 'S', 'D']) {
+    const dh = document.createElement('div');
+    dh.className = 'month-cal-head';
+    dh.textContent = dl;
+    calGrid.appendChild(dh);
+  }
+  const primerDia = new Date(Date.UTC(slotSel.anio, mesNum0, 1));
+  const offsetLun = (primerDia.getUTCDay() + 6) % 7;
+  for (let i = 0; i < offsetLun; i++) {
+    const emptyC = document.createElement('div');
+    emptyC.setAttribute('aria-hidden', 'true');
+    calGrid.appendChild(emptyC);
+  }
+  const diasEnMes = new Date(Date.UTC(slotSel.anio, mesNum0 + 1, 0)).getUTCDate();
+  const habitosAll = ctx.state.habitos.filter((h) => !h.deleted);
+  for (let d = 1; d <= diasEnMes; d++) {
+    const fISO = `${slotSel.anio}-${String(mesNum0 + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const tDia = ctx.state.tareas.filter((t) => !t.deleted && t.fecha === fISO);
+    const regsMap = new Map(
+      ctx.state.registrosHabitos.filter((r) => !r.deleted && r.fecha === fISO).map((r) => [r.habitoId, r.estado])
+    );
+    const hDia = habitosAll.map((h) => ({ ...h, estadoHoy: regsMap.get(h.id) || 'pendiente' }));
+    const pts = intensidadMensualDia({ metas: metasActivas, tareasDia: tDia, habitosDia: hDia });
+    const cell = document.createElement('div');
+    cell.className = `month-cal-cell ${fISO === hoyISO ? 'today' : ''}`;
+    cell.innerHTML = `<span class="month-cal-num">${d}</span>`;
+    const dots = document.createElement('div');
+    dots.className = 'month-dots';
+    for (const p of pts) {
+      const dot = document.createElement('span');
+      dot.className = 'month-dot';
+      dot.style.background = COLOR_META_CSS[p.color] || 'var(--accent)';
+      dot.style.opacity = (0.18 + 0.82 * (Number(p.brillo) || 0)).toFixed(2);
+      dots.appendChild(dot);
+    }
+    cell.appendChild(dots);
+    calGrid.appendChild(cell);
+  }
+  cardPlanilla.append(headPl, calGrid);
+  root.appendChild(cardPlanilla);
 
   // Ruta vertical S1-S12 + eventos + S13 revisión
   const pasosMeta = ctx.state.pasosRuta.filter((p) => !p.deleted && p.metaId === meta.id);
@@ -190,7 +252,7 @@ export function renderTrimestre(ctx) {
   if (semanales.length === 0 && eventos.length === 0) {
     const empty = document.createElement('article');
     empty.className = 'card';
-    empty.innerHTML = `${renderMascotaSVG('saluda', 'Este trimestre todavía no tiene pasos en zigzag.')}<div class="muted">Agregá pasos o usá el generador desde Plan.</div>`;
+    empty.innerHTML = `<div class="item-title">Sin pasos semanales todavía</div><div class="muted" style="margin:6px 0 10px;">Agregá pasos o usá el generador desde Plan.</div>`;
     if (Array.isArray(meta.hitos) && meta.hitos.length > 0) {
       const ul = document.createElement('div');
       ul.className = 'submeta-list';

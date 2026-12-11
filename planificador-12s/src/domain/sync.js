@@ -57,6 +57,7 @@ export function aplicarSyncYValidar(db, cambios = {}) {
   const inbox = mergeLWW(db.inbox || [], cambios.inbox || []);
   const cierresSemanales = mergeLWW(db.cierresSemanales || [], cambios.cierresSemanales || []);
   const historialAjustes = mergeLWW(db.historialAjustes || [], cambios.historialAjustes || []);
+  const configNotificaciones = mergeLWW(db.configNotificaciones || [], cambios.configNotificaciones || []);
 
   // Agrupar tareas no borradas por fecha para validar RN001, RN002 y submetas V3.1
   const porFecha = new Map();
@@ -186,6 +187,51 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     if (!rd.fecha || !['cumplido', 'tmv', 'fallado', 'descanso', 'pendiente'].includes(rd.estado)) {
       return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'RegistroDia inválido.' };
     }
+    if (rd.animo !== undefined && rd.animo !== null) {
+      const a = Number(rd.animo);
+      if (!Number.isInteger(a) || a < 1 || a > 5) {
+        return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'animo debe ser 1..5.' };
+      }
+    }
+    if (rd.energia !== undefined && rd.energia !== null) {
+      const e = Number(rd.energia);
+      if (!Number.isInteger(e) || e < 1 || e > 3) {
+        return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'energia debe ser 1..3.' };
+      }
+    }
+    if (rd.ritualNocturno !== undefined && rd.ritualNocturno !== null) {
+      const validRit = ['meditar', 'journaling', 'lectura', 'nada'];
+      if (Array.isArray(rd.ritualNocturno)) {
+        if (
+          rd.ritualNocturno.some((x) => !validRit.includes(x)) ||
+          (rd.ritualNocturno.includes('nada') && rd.ritualNocturno.length > 1)
+        ) {
+          return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'ritualNocturno inválido.' };
+        }
+      } else if (!validRit.includes(rd.ritualNocturno)) {
+        return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'ritualNocturno inválido.' };
+      }
+    }
+    if (Array.isArray(rd.preparadoManana) && rd.preparadoManana.length > 3) {
+      return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'preparadoManana admite máximo 3 ítems.' };
+    }
+    if (Array.isArray(rd.bloquesFoco)) {
+      for (const b of rd.bloquesFoco) {
+        if (!['en_curso', 'completado', 'interrumpido'].includes(b.estado)) {
+          return { ok: false, codigo: 'REGISTRO_DIA_INVALIDO', error: 'Estado de bloque de foco inválido.' };
+        }
+      }
+    }
+  }
+
+  for (const cfg of configNotificaciones) {
+    if (cfg.deleted) continue;
+    for (const k of ['bloqueRoca', 'horaCorte', 'domingo']) {
+      const sub = cfg[k];
+      if (sub && sub.hora && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(sub.hora))) {
+        return { ok: false, codigo: 'CONFIG_NOTIF_INVALIDA', error: `Hora inválida en ${k}.` };
+      }
+    }
   }
 
   for (const item of inbox) {
@@ -209,6 +255,7 @@ export function aplicarSyncYValidar(db, cambios = {}) {
       inbox,
       cierresSemanales,
       historialAjustes,
+      configNotificaciones,
     },
   };
 }

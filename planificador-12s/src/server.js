@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  debeDispararNotificacion,
+  CONFIG_NOTIF_DEFAULT,
+  debeDispararNotificaciones,
+  progresoAutomatizacion,
 } from './domain/reglas.js';
 import {
   aplicarSyncYValidar,
   construirPayloadHoyDesdeEstado,
+  fechaEnTimezone,
 } from './domain/sync.js';
 import { sugerirConIA } from './ia.js';
 
@@ -44,6 +47,7 @@ function leerDB(dbPath = DB_PATH) {
       inbox: [],
       cierresSemanales: [],
       historialAjustes: [],
+      configNotificaciones: [],
     };
   }
   const data = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
@@ -59,6 +63,7 @@ function leerDB(dbPath = DB_PATH) {
     inbox: data.inbox || [],
     cierresSemanales: data.cierresSemanales || [],
     historialAjustes: data.historialAjustes || [],
+    configNotificaciones: data.configNotificaciones || [],
   };
 }
 
@@ -85,6 +90,12 @@ export function createApp({
 } = {}) {
   const app = express();
   app.use(express.json());
+  app.get('/vendor/lottie_light.min.js', (_req, res) => {
+    const npmLottie = path.join(ROOT_DIR, 'node_modules', 'lottie-web', 'build', 'player', 'lottie_light.min.js');
+    const localLottie = path.join(ROOT_DIR, 'public', 'vendor', 'lottie_light.min.js');
+    if (fs.existsSync(npmLottie)) return res.sendFile(npmLottie);
+    return res.sendFile(localLottie);
+  });
   app.use('/domain', express.static(path.join(ROOT_DIR, 'src', 'domain')));
   app.use(express.static(path.join(ROOT_DIR, 'public')));
 
@@ -124,6 +135,7 @@ export function createApp({
       inbox: filtrar(db.inbox),
       cierresSemanales: filtrar(db.cierresSemanales),
       historialAjustes: filtrar(db.historialAjustes),
+      configNotificaciones: filtrar(db.configNotificaciones),
     });
   });
 
@@ -147,6 +159,7 @@ export function createApp({
       inbox: resultado.db.inbox,
       cierresSemanales: resultado.db.cierresSemanales,
       historialAjustes: resultado.db.historialAjustes,
+      configNotificaciones: resultado.db.configNotificaciones,
     });
   });
 
@@ -221,23 +234,108 @@ export function createApp({
     res.json(resultado);
   });
 
+  app.post('/api/habitos/:id/hecho', requireSyncToken, (req, res) => {
+    const db = leerDB(dbPath);
+    const habito = db.habitos.find((h) => !h.deleted && h.id === req.params.id);
+    if (!habito) {
+      return res.status(404).json({ error: 'Hábito no encontrado.' });
+    }
+    const tz = req.body?.timezone || db.suscripciones[0]?.timezone || 'America/Argentina/Buenos_Aires';
+    const fecha = req.body?.fecha || fechaEnTimezone(tz);
+    const now = Date.now();
+    const regId = `${habito.id}_${fecha}`;
+    const regPrev = db.registrosHabitos.find((r) => r.id === regId || (!r.deleted && r.habitoId === habito.id && r.fecha === fecha));
+    const yaHecho = Boolean(regPrev && !regPrev.deleted && regPrev.estado === 'hecho');
+
+    if (regPrev) {
+      regPrev.estado = 'hecho';
+      regPrev.deleted = false;
+      regPrev.updatedAt = now;
+    } else {
+      db.registrosHabitos.push({
+        id: regId,
+        habitoId: habito.id,
+        fecha,
+        estado: 'hecho',
+        updatedAt: now,
+        deleted: false,
+      });
+    }
+
+    if (!yaHecho) {
+      habito.diasCumplidosTotal = Math.max(0, Number(habito.diasCumplidosTotal) || 0) + 1;
+    }
+    const prog = progresoAutomatizacion(habito, db.registrosHabitos);
+    if (prog.graduado && !habito.graduadoEn) {
+      habito.graduadoEn = fecha;
+    }
+    habito.pospuestoHasta = null;
+    habito.updatedAt = now;
+
+    guardarDB(db, dbPath);
+    res.json({ ok: true, habito, progreso: prog, fecha });
+  });
+
+  app.post('/api/habitos/:id/posponer', requireSyncToken, (req, res) => {
+    const db = leerDB(dbPath);
+    const habito = db.habitos.find((h) => !h.deleted && h.id === req.params.id);
+    if (!habito) {
+      return res.status(404).json({ error: 'Hábito no encontrado.' });
+    }
+    const mins = Number(req.body?.minutos ?? 15);
+    if (!Number.isFinite(mins) || mins < 5 || mins > 120) {
+      return res.status(400).json({ error: 'minutos debe estar entre 5 y 120.' });
+    }
+    const now = Date.now();
+    habito.pospuestoHasta = now + mins * 60_000;
+    habito.updatedAt = now;
+    guardarDB(db, dbPath);
+    res.json({ ok: true, habito, pospuestoHasta: habito.pospuestoHasta });
+  });
+
   if (enableScheduler) {
-    // Scheduler diario: revisa cada 30 s si corresponde disparar la notificación (RN007: máx. 1 por día)
+    // Scheduler v3.2: 3 avisos NLM + hábitos en horario pactado / pospuestos
     setInterval(async () => {
       const db = leerDB(dbPath);
+      const cfg = (db.configNotificaciones || []).find((c) => !c.deleted) || CONFIG_NOTIF_DEFAULT;
       let huboCambios = false;
 
       for (const reg of db.suscripciones) {
-        const check = debeDispararNotificacion(reg);
-        if (check.enviar) {
-          const payload = construirPayloadHoyDesdeEstado(db, reg.timezone);
+        const tz = reg.timezone || 'America/Argentina/Buenos_Aires';
+        const fechaHoy = fechaEnTimezone(tz);
+        const registrosHoy = (db.registrosHabitos || []).filter((r) => !r.deleted && r.fecha === fechaHoy);
+        const avisos = debeDispararNotificaciones({
+          config: cfg,
+          habitos: db.habitos,
+          registrosHoy,
+          suscripcion: reg,
+          ahora: new Date(),
+          timezone: tz,
+        });
+
+        for (const aviso of avisos) {
           try {
+            const payload =
+              aviso.tipo === 'nlm_roca'
+                ? { ...construirPayloadHoyDesdeEstado(db, tz), ...aviso }
+                : aviso;
             await enviarPushASuscripcion(reg, payload);
-            reg.ultimoEnvioFecha = check.fechaHoy;
+            if (reg.enviosHoyFecha !== fechaHoy) {
+              reg.enviosHoyFecha = fechaHoy;
+              reg.enviosHoy = {};
+            }
+            reg.enviosHoy = { ...(reg.enviosHoy || {}), [aviso.clave]: aviso.marcaEnvio };
+            if (aviso.tipo === 'habito' && aviso.fuePospuesto) {
+              const hTarget = db.habitos.find((h) => h.id === aviso.habitoId);
+              if (hTarget) {
+                hTarget.pospuestoHasta = null;
+                hTarget.updatedAt = Date.now();
+              }
+            }
             huboCambios = true;
-            console.log(`[Push diario enviado] ${reg.id} @ ${check.fechaHoy} ${check.horaActual}`);
+            console.log(`[Push enviado] ${aviso.clave} -> ${reg.id}`);
           } catch (err) {
-            console.error(`[Error Push diario] ${reg.id}:`, err.message);
+            console.error(`[Error Push] ${aviso.clave} ${reg.id}:`, err.message);
           }
         }
       }

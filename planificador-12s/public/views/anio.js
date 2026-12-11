@@ -9,26 +9,30 @@ import {
   trimestreDetallable,
   trimestresConsecutivos,
 } from '/domain/reglas.js';
-import { renderMascotaSVG } from '/fx.js';
+import { renderAnilloSegmentadoSVG } from '/fx.js';
 
 let editandoHitoKey = null;
 let editandoPasoId = null;
 let editandoAreas = false;
 
-function ringAnioHTML(pct) {
-  const size = 72;
-  const sw = 7;
-  const r = (size - sw) / 2;
-  const c = 2 * Math.PI * r;
-  const val = Math.min(100, Math.max(0, Number(pct) || 0));
-  const offset = c * (1 - val / 100);
+function ringAnioHTML(resumenAnio, metasTodas = []) {
+  const segs = (resumenAnio.porTrimestre || [])
+    .filter((pt) => pt.porcentaje > 0)
+    .map((pt) => {
+      const m = pt.metaId ? metasTodas.find((x) => x.id === pt.metaId) : null;
+      return {
+        color: m?.color || 'blue',
+        fraccion: Number(pt.porcentaje) / 400,
+      };
+    });
   return `
     <div class="ring-sm">
-      <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-        <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" />
-        <circle class="ring-fg ${val === 100 ? 'completo' : ''}" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
-      </svg>
-      <span class="ring-text">${val}%</span>
+      ${renderAnilloSegmentadoSVG({
+        size: 72,
+        strokeWidth: 7,
+        porcentaje: resumenAnio.porcentaje,
+        segmentos: segs,
+      })}
     </div>
   `;
 }
@@ -75,9 +79,8 @@ export function renderAnio(ctx) {
       </div>
       <span class="pill acc">${metasActivasCount}/4 metas</span>
     </div>
-    ${!plan ? renderMascotaSVG('saluda', 'Todavía no armaste tu cadena del año.') : ''}
     <div style="display:flex;align-items:center;gap:16px;margin-top:12px;">
-      ${ringAnioHTML(resumenAnio.porcentaje)}
+      ${ringAnioHTML(resumenAnio, metasTodas)}
       <div class="progress-meta">
         <div class="item-title">Progreso del ciclo</div>
         <div class="muted">Promedio de los 4 trimestres consecutivos</div>
