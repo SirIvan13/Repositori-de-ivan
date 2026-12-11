@@ -12,12 +12,13 @@
 </head>
 <body>
   <header class="topbar">
-    <div>
+    <div class="topbar-left">
+      <span id="topbar-racha" class="racha-pill streak-hot" aria-label="Racha">🔥 0</span>
       <h1 id="titulo-vista">Hoy</h1>
-      <div id="fecha-hoy" class="muted"></div>
     </div>
     <div class="topbar-right">
       <span id="badge-offline" class="badge-offline hidden">Sin conexión</span>
+      <button id="btn-topbar-inbox" class="icon-btn" type="button" aria-label="Capturar en Inbox"></button>
       <button id="btn-ayuda-vista" class="icon-btn" type="button" aria-label="Ayuda de esta pantalla">?</button>
       <button id="tab-ajustes" class="icon-btn" type="button" aria-label="Ajustes">
         <span id="ico-ajustes"></span>
@@ -50,51 +51,20 @@
 
     <section id="vista-hoy" aria-label="Vista Hoy">
       <div id="celebracion-banner" class="celebracion-banner hidden" role="status" aria-live="polite"></div>
+      <div id="hoy-week-strip" class="week-strip" aria-label="Días de la semana"></div>
 
       <article id="hoy-progress-card" class="progress-block" aria-label="Progreso del día">
-        <div id="hoy-ring-wrap" class="ring-wrap"></div>
-        <div class="progress-meta">
-          <div id="prog-principal" class="item-title">Sin actividad</div>
-          <div id="prog-desglose" class="muted"></div>
-        </div>
-        <button id="btn-dia-dificil" class="btn-tmv" type="button" aria-pressed="false">
-          <span id="ico-shield"></span>
-          <span>Día difícil</span>
-        </button>
+        <div id="hoy-ring-wrap" class="ring-wrap hero-ring"></div>
+        <div id="hoy-hero-metrics" class="hero-metrics"></div>
       </article>
 
+      <article id="hoy-heatmap-card" class="heatmap-card" aria-label="Constancia"></article>
+
       <div id="hoy-sections" class="hoy-sections">
-        <section id="sec-roca" data-sec="roca" class="section-block" aria-label="Roca mañana">
-          <div class="section-head">
-            <h2 class="section-label">Roca · mañana</h2>
-            <div class="actions" style="align-items:center;">
-              <span id="contador-tareas" class="muted">0/3</span>
-              <button id="btn-abrir-tarea" class="btn-sm" type="button">+ Tarea</button>
-            </div>
-          </div>
-
-          <div id="inline-nueva-tarea" class="row-card hidden" style="margin-bottom:8px;">
-            <form id="form-tarea" class="stack" style="margin-top:0;">
-              <div class="row-form" style="margin-top:0;">
-                <input id="input-tarea" type="text" aria-label="Nueva tarea para hoy" placeholder="Nueva tarea (ej. Enviar 4 CV)..." maxlength="120" />
-                <input id="input-tarea-cantidad" type="number" min="1" value="1" aria-label="Cantidad de unidades" title="Unidades" style="max-width:76px;flex:0 0 76px;" />
-                <button class="primary" type="submit">Agregar</button>
-              </div>
-              <select id="select-meta-tarea" class="hidden" aria-label="Meta asociada"></select>
-              <select id="select-paso-tarea" class="hidden" aria-label="Paso de ruta asociado"></select>
-              <div class="actions">
-                <button id="btn-cerrar-inline-tarea" class="btn-sm" type="button">Cerrar</button>
-              </div>
-            </form>
-            <div id="tarea-msg" class="msg"></div>
-            <button id="btn-forzar-no-hacer" class="secondary hidden" type="button">
-              Guardar en "No hacer"
-            </button>
-          </div>
-
+        <section id="sec-roca" data-sec="roca" class="section-block" aria-label="Roca">
           <div id="lista-roca" class="cards-stack"></div>
 
-          <article id="hoy-propuesta" class="card propuesta-enter hidden" aria-label="Propuesta adaptativa" style="margin-top:12px;">
+          <article id="hoy-propuesta" class="card propuesta-enter hidden" aria-label="Sugerencia" style="margin-top:12px;">
             <div class="section-head">
               <h2 id="propuesta-titulo" class="section-label">Sugerencia</h2>
             </div>
@@ -106,16 +76,10 @@
           </article>
         </section>
 
-        <section id="sec-camino" data-sec="camino" class="section-block" aria-label="Camino actual">
+        <section id="sec-bloque-tarde" data-sec="bloque_tarde" class="section-block" aria-label="Tarde">
           <div class="section-head">
-            <h2 class="section-label">Camino</h2>
-          </div>
-          <article id="hoy-camino" class="row-card"></article>
-        </section>
-
-        <section id="sec-bloque-tarde" data-sec="bloque_tarde" class="section-block" aria-label="Bloque tarde">
-          <div class="section-head">
-            <h2 class="section-label">Bloque tarde</h2>
+            <h2 class="section-label">Tarde</h2>
+            <button id="btn-agregar-tarde" class="btn-sm" type="button">+ Agregar</button>
           </div>
           <div id="lista-tareas" class="cards-stack"></div>
         </section>
@@ -123,34 +87,13 @@
         <section id="sec-habitos" data-sec="habitos" class="section-block" aria-label="Hábitos">
           <div class="section-head">
             <h2 class="section-label">Hábitos</h2>
-            <span class="muted">No cuentan en las 3 tareas</span>
+            <button id="btn-agregar-habito" class="btn-sm" type="button">+ Agregar</button>
           </div>
-          <div id="racha-resumen" class="racha-bar"></div>
           <div id="lista-habitos" class="cards-stack"></div>
 
           <details id="details-habitos-graduados" class="collapsible hidden" style="margin-top:8px;">
             <summary id="summary-habitos-graduados">Hábitos graduados (0)</summary>
             <div id="lista-habitos-graduados" class="cards-stack" style="margin-top:8px;"></div>
-          </details>
-
-          <details id="details-habito" class="collapsible" style="margin-top:8px;">
-            <summary>+ Nuevo hábito</summary>
-            <div class="card" style="margin-top:8px; margin-bottom:0;">
-              <form id="form-habito" class="stack" style="margin-top:0;">
-                <input id="hab-nombre" type="text" aria-label="Nombre del hábito" placeholder="Nombre (ej. Hidratación)" />
-                <input id="hab-previo" type="text" aria-label="Hábito previo" placeholder="Hábito previo (ej. Dejar botella preparada)" />
-                <input id="hab-disparador" type="text" aria-label="Rutina disparadora" placeholder="Si [rutina existente] (ej. termino de desayunar)" />
-                <input id="hab-accion" type="text" aria-label="Acción del hábito" placeholder="entonces [acción] (ej. tomo un vaso de agua)" />
-                <input id="hab-tmv" type="text" aria-label="Tu mínimo en un día difícil" placeholder="Tu mínimo (la versión más chica que igual cuenta)" />
-                <label class="field">
-                  <span class="field-label">Horario recordatorio silencioso (opcional)</span>
-                  <input id="hab-hora" type="time" aria-label="Horario recordatorio opcional" />
-                </label>
-                <select id="hab-meta" class="hidden" aria-label="Meta asociada al hábito"></select>
-                <button class="primary" type="submit">Guardar hábito</button>
-              </form>
-              <div id="habito-msg" class="msg"></div>
-            </div>
           </details>
         </section>
 
@@ -184,9 +127,9 @@
         </section>
       </div>
 
-      <section class="section-block" aria-label="No hacer">
+      <section id="sec-no-hacer" class="section-block hidden" aria-label="No hacer">
         <details class="collapsible">
-          <summary id="summary-no-hacer">No hacer / Pospuestas (0)</summary>
+          <summary id="summary-no-hacer">Pospuestas (0)</summary>
           <div id="lista-no-hacer" class="cards-stack" style="margin-top:8px;"></div>
         </details>
       </section>
@@ -275,8 +218,6 @@
     <span id="toast-texto">Hecha</span>
     <button id="btn-deshacer" class="btn-sm" type="button">Deshacer</button>
   </div>
-
-  <button id="btn-fab" class="fab-add" type="button" aria-label="Capturar en Inbox"></button>
 
   <div class="bottom-dock">
     <nav class="nav-fixed" aria-label="Navegación principal">

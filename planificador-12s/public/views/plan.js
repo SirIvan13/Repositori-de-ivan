@@ -567,24 +567,25 @@ function guardarDraftWizard(draft, ctx = null) {
 
 function renderAsistente(root, ctx) {
   const draft = cargarDraftWizard();
-  const paso = Math.min(9, Math.max(1, Number(draft.paso) || 1));
+  const paso = Math.min(4, Math.max(1, Number(draft.paso) || 1));
 
-  const card = document.createElement('article');
-  card.className = 'card view-slide-left';
-  card.appendChild(crearStepper(paso, 9));
+  const screen = document.createElement('div');
+  screen.className = 'wizard-screen view-slide-left';
 
-  const head = document.createElement('div');
-  head.className = 'section-head';
-  head.innerHTML = `<span class="pill acc">Paso ${paso} de 9</span>`;
-  head.appendChild(
-    ctx.crearBotonSimple('Salir y seguir luego', () => {
+  const topRow = document.createElement('div');
+  topRow.className = 'wizard-top';
+  topRow.appendChild(crearStepper(paso, 4));
+  topRow.appendChild(
+    ctx.crearBotonSimple('Salir', () => {
       guardarDraftWizard(draft, ctx);
       modoForzado = null;
       ctx.mostrarVista('hoy');
     })
   );
-  card.appendChild(head);
+  screen.appendChild(topRow);
 
+  const body = document.createElement('div');
+  body.className = 'wizard-body';
   const msg = document.createElement('div');
   msg.className = 'msg';
 
@@ -595,106 +596,172 @@ function renderAsistente(root, ctx) {
     ctx.render();
   };
 
+  const footer = document.createElement('div');
+  footer.className = 'wizard-footer';
+
+  const finalizarIntro = () => {
+    const now = Date.now();
+    const inicioCiclo = draft.inicio || trimestreDetallable(new Date());
+    const slots = trimestresConsecutivos(inicioCiclo);
+    const planId = `plan_${inicioCiclo.anio}`;
+    const planObj = {
+      id: planId,
+      anio: inicioCiclo.anio,
+      inicio: inicioCiclo,
+      creadoEn: now,
+      mision: draft.mision || 'Mi plan anual',
+      areas: Object.keys(draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 }),
+      evaluacionAreas: draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 },
+      armando: false,
+      pasoAsistente: 4,
+      updatedAt: now,
+      deleted: false,
+    };
+    ctx.state.planesAnuales = ctx.mergeLWWLocal(ctx.state.planesAnuales, [planObj]);
+    ctx.state.pendientes.planesAnuales[planObj.id] = planObj;
+
+    const metasNuevas = [];
+    const pasosNuevos = [];
+    const acumMetas = [];
+    draft.seleccionadas.forEach((m, idx) => {
+      const slot = slots[idx] || { anio: inicioCiclo.anio, trimestre: idx + 1, fechaFin: finTrimestreISO(inicioCiclo.anio, idx + 1) };
+      const cantSem = Math.max(1, Number(m.cantSem) || 10);
+      const cantObjetivo = idx === 0 ? cantSem * 12 : Math.max(1, (m.hitos || []).filter(Boolean).length || 3);
+      const rM = validarMeta12S(acumMetas, {
+        id: `meta_${slot.anio}_q${slot.trimestre}_${now}`,
+        titulo: m.titulo,
+        metricaNombre: m.metricaNombre || 'acciones',
+        valorActual: 0,
+        valorObjetivo: cantObjetivo,
+        fechaFin: slot.fechaFin,
+        anio: slot.anio,
+        trimestre: slot.trimestre,
+        metaAnualId: planId,
+        resultadoFinal: m.resultadoFinal || m.titulo,
+        hitos: (m.hitos || []).filter(Boolean).slice(0, 3).map((h) => ({ titulo: h, completado: false })),
+        color: m.color || null,
+        icono: m.icono || null,
+        eslabon: m.eslabon || '',
+        identidad: '',
+        woop: null,
+        activa: true,
+      });
+      if (rM.ok) {
+        acumMetas.push(rM.meta);
+        const syncM = { ...rM.meta, updatedAt: now, deleted: false };
+        metasNuevas.push(syncM);
+        if (idx === 0) {
+          const tpl = PLANTILLAS_METAS.find((p) => p.key === m.key);
+          const topeRealista = cantSem;
+          const iniRealista = Math.max(1, Math.round(topeRealista * 0.6));
+          const incRealista = Math.max(1, Math.round(topeRealista * 0.2));
+          const gen = generarRuta({
+            metaId: syncM.id,
+            unidad: m.unidad || tpl?.unidad || 'acciones',
+            inicio: iniRealista,
+            incremento: incRealista,
+            tope: topeRealista,
+            semanaPreparacion: m.key === 'trabajo' ? 'Armar CV base' : null,
+            eventos: [],
+          });
+          let baseP = [];
+          if (gen.ok) {
+            for (const rawP of gen.pasos) {
+              const rP = validarPasoRuta(baseP, {
+                ...rawP,
+                id: `${syncM.id}_s${rawP.semana}`,
+                metaId: syncM.id,
+              });
+              if (rP.ok) {
+                baseP.push(rP.paso);
+                pasosNuevos.push({ ...rP.paso, updatedAt: now, deleted: false });
+              }
+            }
+          }
+          if (m.key === 'trabajo') {
+            const rEv = validarPasoRuta(baseP, {
+              id: `${syncM.id}_ev_entrevista`,
+              metaId: syncM.id,
+              tipo: 'evento',
+              titulo: 'Entrevista',
+              cantidadObjetivo: 2,
+              unidad: 'eventos',
+              submetas: [
+                { titulo: 'Aprender sobre la empresa', hecha: false },
+                { titulo: 'Explicar un proyecto', hecha: false },
+                { titulo: 'Defender un punto', hecha: false },
+                { titulo: 'Probar otra actitud', hecha: false },
+              ],
+            });
+            if (rEv.ok) {
+              pasosNuevos.push({ ...rEv.paso, updatedAt: now, deleted: false });
+            }
+          }
+        }
+      }
+    });
+
+    if (metasNuevas.length > 0) {
+      ctx.state.metas = ctx.mergeLWWLocal(ctx.state.metas, metasNuevas);
+      for (const m of metasNuevas) ctx.state.pendientes.metas[m.id] = m;
+    }
+    if (pasosNuevos.length > 0) {
+      ctx.state.pasosRuta = ctx.mergeLWWLocal(ctx.state.pasosRuta, pasosNuevos);
+      for (const p of pasosNuevos) ctx.state.pendientes.pasosRuta[p.id] = p;
+    }
+
+    if (draft.tmvQ1 && metasNuevas[0]) {
+      const norm = metasNuevas[0].titulo.trim().toLowerCase();
+      const yaExiste = ctx.state.habitos.some(
+        (h) => !h.deleted && h.nombre.trim().toLowerCase() === norm
+      );
+      if (!yaExiste) {
+        const rHab = crearHabito({
+          nombre: metasNuevas[0].titulo,
+          habitoPrevio: 'Preparar mi espacio la noche anterior',
+          disparadorRutina: 'termino mi desayuno',
+          accion: draft.tmvQ1,
+          versionMinima: draft.tmvQ1,
+          metaId: metasNuevas[0].id,
+        });
+        if (rHab.ok) {
+          const hSync = { ...rHab.habito, updatedAt: now, deleted: false };
+          delete hSync.estadoHoy;
+          ctx.state.habitos = ctx.mergeLWWLocal(ctx.state.habitos, [hSync]);
+          ctx.state.pendientes.habitos[hSync.id] = hSync;
+        }
+      }
+    }
+
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+    modoForzado = null;
+    ctx.guardarEstado();
+    ctx.sincronizar();
+    if (!esMovimientoReducido()) {
+      mostrarCelebracionLottie({
+        nombre: 'fin-anio',
+        titulo: '¡Tu año está listo!',
+        subtitulo: 'Ya sabés qué hacer hoy.',
+      });
+    }
+    ctx.mostrarVista('hoy');
+  };
+
   if (paso === 1) {
-    card.insertAdjacentHTML(
-      'beforeend',
-      `
-      <div class="muted" style="margin-bottom:8px;">¡Armemos tu año paso a paso en menos de 3 minutos!</div>
-      <h2 style="margin-bottom:12px;">¿Cómo querés que sea tu año?</h2>
-      `
-    );
-    const chipsWrap = document.createElement('div');
-    chipsWrap.className = 'chips-grid';
-    for (const op of ['Progresar y volverme responsable', 'Tener estabilidad', 'Cuidarme más']) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `chip-btn ${draft.mision === op ? 'selected' : ''}`;
-      b.textContent = op;
-      b.addEventListener('click', () => {
-        draft.mision = op;
-        guardarDraftWizard(draft, ctx);
-        ctx.render();
-      });
-      chipsWrap.appendChild(b);
-    }
-    const inp = document.createElement('input');
-    inp.type = 'text';
-    inp.placeholder = 'O escribí tu frase propia (opcional)…';
-    inp.value = draft.mision || '';
-    inp.style.marginTop = '12px';
-    inp.addEventListener('input', () => {
-      draft.mision = inp.value;
-      guardarDraftWizard(draft);
-    });
-
-    const btnDemo = ctx.crearBotonSimple('✨ Probar con datos de ejemplo', () => {
-      const ej = crearBorradorEjemplo(draft.anio);
-      ej.paso = 4;
-      guardarDraftWizard(ej);
-      msg.textContent = 'Datos de ejemplo cargados en borrador local (no sincronizados hasta confirmar).';
-      ctx.render();
-    });
-    btnDemo.style.marginTop = '12px';
-
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Continuar', () => avanzar(2), 'primary'),
-      ctx.crearBotonSimple('Saltar', () => {
-        draft.mision = '';
-        avanzar(2);
-      })
-    );
-    card.append(chipsWrap, inp, btnDemo, nav, msg);
-  } else if (paso === 2) {
-    card.insertAdjacentHTML('beforeend', `<h2 style="margin-bottom:12px;">¿Cómo estás hoy en cada área?</h2>`);
-    const stack = document.createElement('div');
-    stack.className = 'stack';
-    for (const a of AREAS_BASE) {
-      const val = Number(draft.evaluacionAreas?.[a.key] ?? 5);
-      const row = document.createElement('div');
-      row.className = 'row-card';
-      row.innerHTML = `
-        <div class="section-head" style="margin-bottom:4px;">
-          <span class="item-title">${a.label}</span>
-          <span class="pill acc" data-val>${val}/10</span>
-        </div>
-        <input type="range" min="1" max="10" value="${val}" aria-label="${a.label}" />
-      `;
-      const slider = row.querySelector('input');
-      const badge = row.querySelector('[data-val]');
-      slider.addEventListener('input', () => {
-        const n = Number(slider.value);
-        badge.textContent = `${n}/10`;
-        draft.evaluacionAreas[a.key] = n;
-        guardarDraftWizard(draft);
-      });
-      stack.appendChild(row);
-    }
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(1)),
-      ctx.crearBotonSimple('Continuar', () => avanzar(3), 'primary')
-    );
-    card.append(stack, nav);
-  } else if (paso === 3) {
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<h2 style="margin-bottom:8px;">Elegí tus 4 metas del año</h2>
-       <div class="muted" style="margin-bottom:12px;">Seleccionadas: ${draft.seleccionadas.length}/4 (toca para sumar o quitar)</div>`
-    );
-    const grid = document.createElement('div');
-    grid.className = 'template-grid';
-
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Elegí tus 4 metas</h2>
+        <div class="muted">Una por trimestre. Tocá para elegir.</div>
+      </div>
+    `;
+    const list = document.createElement('div');
+    list.className = 'stack';
     for (const p of PLANTILLAS_METAS) {
       const sel = draft.seleccionadas.some((x) => x.key === p.key);
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `goal-card-btn ${sel ? 'selected' : ''}`;
-      b.innerHTML = `<span class="goal-badge goal-${p.color}">${p.icono} ${p.key.toUpperCase()}</span><span class="item-title">${p.titulo}</span>`;
+      b.className = `goal-card-btn full ${sel ? `selected goal-border-${p.color}` : ''}`;
+      b.innerHTML = `<span class="goal-badge goal-${p.color}">${p.icono}</span><span class="item-title">${p.titulo}</span>`;
       b.addEventListener('click', () => {
         if (sel) {
           draft.seleccionadas = draft.seleccionadas.filter((x) => x.key !== p.key);
@@ -716,30 +783,30 @@ function renderAsistente(root, ctx) {
         guardarDraftWizard(draft);
         ctx.render();
       });
-      grid.appendChild(b);
+      list.appendChild(b);
     }
 
     const otraBtn = document.createElement('button');
     otraBtn.type = 'button';
-    otraBtn.className = 'goal-card-btn';
-    otraBtn.innerHTML = '<span class="pill">+ Otra</span><span class="item-title">Meta personalizada</span>';
+    otraBtn.className = 'goal-card-btn full';
+    otraBtn.innerHTML = '<span class="pill">+</span><span class="item-title">Otra meta</span>';
     otraBtn.addEventListener('click', () => {
       abrirBottomSheet({
-        titulo: 'Nueva meta personalizada',
-        renderBody: (body, cerrar) => {
+        titulo: 'Nueva meta',
+        renderBody: (sBody, cerrar) => {
           const f = document.createElement('form');
           f.className = 'stack';
           f.innerHTML = `
-            <input name="tit" type="text" placeholder="Ej. Aprender cocina saludable" required />
-            <input name="met" type="text" placeholder="Métrica semanal (ej. Recetas probadas)" required />
-            <input name="cant" type="number" min="1" value="3" placeholder="Cantidad por semana" />
-            <button class="primary" type="submit">Agregar meta</button>
+            <input name="tit" type="text" placeholder="Título de la meta" required />
+            <input name="met" type="text" placeholder="Métrica semanal (ej. Horas)" required />
+            <input name="cant" type="number" min="1" value="5" placeholder="Cantidad por semana" />
+            <button class="primary" type="submit">Agregar</button>
           `;
           f.addEventListener('submit', (e) => {
             e.preventDefault();
             const tit = f.tit.value.trim();
             const met = f.met.value.trim() || 'acciones';
-            const cant = Math.max(1, Number(f.cant.value) || 3);
+            const cant = Math.max(1, Number(f.cant.value) || 5);
             if (!tit) return;
             if (draft.seleccionadas.length >= 4) draft.seleccionadas.shift();
             draft.seleccionadas.push({
@@ -752,58 +819,56 @@ function renderAsistente(root, ctx) {
               cantSem: cant,
               resultadoFinal: tit,
               eslabon: '',
-              hitos: ['Primer paso', 'Ritmo constante', 'Cierre de meta'],
+              hitos: ['Primer paso', 'Ritmo constante', 'Cierre'],
             });
             guardarDraftWizard(draft);
             cerrar();
             ctx.render();
           });
-          body.appendChild(f);
+          sBody.appendChild(f);
         },
       });
     });
-    grid.appendChild(otraBtn);
+    list.appendChild(otraBtn);
 
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(2)),
-      ctx.crearBotonSimple('Continuar', () => {
-        if (draft.seleccionadas.length === 0) {
-          msg.textContent = 'Elegí al menos 1 meta para seguir.';
-          return;
-        }
-        avanzar(4);
-      }, 'primary')
-    );
-    card.append(grid, nav, msg);
-  } else if (paso === 4) {
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<h2 style="margin-bottom:8px;">¿En qué orden? Primero la que facilita a las otras</h2>
-       <div class="muted" style="margin-bottom:12px;">Arrastrá o tocá ↑↓ para armar tu cadena Q1 → Q4.</div>`
-    );
+    const demoBtn = document.createElement('button');
+    demoBtn.type = 'button';
+    demoBtn.className = 'link-discreto';
+    demoBtn.textContent = 'Cargar ejemplo';
+    demoBtn.addEventListener('click', () => {
+      const ej = crearBorradorEjemplo(draft.anio);
+      ej.paso = 2;
+      guardarDraftWizard(ej);
+      ctx.render();
+    });
+
+    body.append(list, demoBtn, msg);
+    const btnNext = ctx.crearBotonSimple('Continuar', () => {
+      if (draft.seleccionadas.length === 0) {
+        msg.textContent = 'Elegí al menos 1 meta.';
+        return;
+      }
+      avanzar(2);
+    }, 'primary pill-cta');
+    footer.append(btnNext);
+  } else if (paso === 2) {
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Ordená Q1 a Q4</h2>
+        <div class="muted">Primero la que facilita a las otras.</div>
+      </div>
+    `;
     const list = document.createElement('div');
     list.className = 'stack';
-
+    const slotsDraft = trimestresConsecutivos(draft.inicio || trimestreDetallable(new Date()));
     draft.seleccionadas.forEach((m, idx) => {
       if (idx > 0) {
-        const linkRow = document.createElement('div');
-        linkRow.className = 'chain-link';
-        linkRow.innerHTML = '<span class="chain-link-lbl">↓ porque</span>';
-        const inpLink = document.createElement('input');
-        inpLink.type = 'text';
-        inpLink.placeholder = 'ej. con lo que pago lo siguiente…';
-        inpLink.value = m.eslabon || '';
-        inpLink.addEventListener('input', () => {
-          draft.seleccionadas[idx].eslabon = inpLink.value;
-          guardarDraftWizard(draft);
-        });
-        linkRow.appendChild(inpLink);
-        list.appendChild(linkRow);
+        const arr = document.createElement('div');
+        arr.className = 'chain-arrow';
+        arr.textContent = '↓';
+        list.appendChild(arr);
       }
-
+      const slotD = slotsDraft[idx] || { trimestre: idx + 1, anio: draft.anio };
       const row = document.createElement('div');
       row.className = 'row-card';
       row.draggable = true;
@@ -818,13 +883,10 @@ function renderAsistente(root, ctx) {
         guardarDraftWizard(draft);
         ctx.render();
       });
-
-      const slotsDraft = trimestresConsecutivos(draft.inicio || trimestreDetallable(new Date()));
-      const slotD = slotsDraft[idx] || { trimestre: idx + 1, anio: draft.anio };
       const headRow = document.createElement('div');
       headRow.className = 'section-head';
       headRow.style.marginBottom = '0';
-      headRow.innerHTML = `<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;"><span class="goal-badge goal-${m.color || 'blue'}">Q${slotD.trimestre} ${slotD.anio}</span><span class="item-title">${m.icono || '🎯'} ${m.titulo}</span></div>`;
+      headRow.innerHTML = `<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;"><span class="goal-badge goal-${m.color || 'blue'}">Q${slotD.trimestre}</span><span class="item-title">${m.icono || '🎯'} ${m.titulo}</span></div>`;
       const acts = document.createElement('div');
       acts.className = 'actions-nowrap';
       if (idx > 0) {
@@ -845,25 +907,57 @@ function renderAsistente(root, ctx) {
       row.appendChild(headRow);
       list.appendChild(row);
     });
-
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(3)),
-      ctx.crearBotonSimple('Continuar', () => avanzar(5), 'primary')
+    body.appendChild(list);
+    footer.append(
+      ctx.crearBotonSimple('Atrás', () => avanzar(1), 'pill-cta'),
+      ctx.crearBotonSimple('Continuar', () => avanzar(3), 'primary pill-cta')
     );
-    card.append(list, nav);
-  } else if (paso === 5) {
+  } else if (paso === 3) {
     const q1 = draft.seleccionadas[0];
     const tpl = PLANTILLAS_METAS.find((p) => p.key === q1.key);
     const sug = tpl ? tpl.metricasSugeridas : [q1.metricaNombre, 'Acciones semanales', 'Horas enfocadas'];
+    const baseNum = Math.max(1, Number(q1.cantSem) || 10);
+    const opcionesRueda = Array.from(new Set([
+      Math.max(1, Math.round(baseNum * 0.5)),
+      Math.max(2, Math.round(baseNum * 0.8)),
+      baseNum,
+      Math.round(baseNum * 1.2) + (baseNum < 5 ? 1 : 0),
+      Math.round(baseNum * 1.5) + (baseNum < 4 ? 2 : 0),
+    ])).sort((a, b) => a - b);
 
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<div style="margin-bottom:8px;"><span class="goal-badge goal-${q1.color || 'blue'}">Q1 · ${q1.titulo}</span></div>
-       <h2 style="margin-bottom:12px;">¿Qué vas a medir por semana?</h2>`
-    );
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Meta activa (Q1)</h2>
+        <div class="muted">${q1.icono || '🎯'} ${q1.titulo}</div>
+      </div>
+    `;
+
+    const lblNum = document.createElement('div');
+    lblNum.className = 'section-label';
+    lblNum.style.textAlign = 'center';
+    lblNum.style.marginBottom = '8px';
+    lblNum.textContent = 'Objetivo semanal';
+
+    const wheel = document.createElement('div');
+    wheel.className = 'wheel-picker';
+    for (const num of opcionesRueda) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `wheel-item ${Number(q1.cantSem) === num ? 'selected' : ''}`;
+      b.textContent = String(num);
+      b.addEventListener('click', () => {
+        q1.cantSem = num;
+        guardarDraftWizard(draft);
+        ctx.render();
+      });
+      wheel.appendChild(b);
+    }
+
+    const lblMet = document.createElement('div');
+    lblMet.className = 'section-label';
+    lblMet.style.textAlign = 'center';
+    lblMet.style.margin = '20px 0 8px';
+    lblMet.textContent = 'Qué medís';
 
     const chips = document.createElement('div');
     chips.className = 'chips-grid';
@@ -880,535 +974,51 @@ function renderAsistente(root, ctx) {
       chips.appendChild(b);
     }
 
-    const inpMet = document.createElement('input');
-    inpMet.type = 'text';
-    inpMet.placeholder = 'O escribí otra métrica…';
-    inpMet.value = q1.metricaNombre || '';
-    inpMet.style.marginTop = '12px';
-    inpMet.addEventListener('input', () => {
-      q1.metricaNombre = inpMet.value;
-      guardarDraftWizard(draft);
-    });
+    body.append(lblNum, wheel, lblMet, chips);
+    footer.append(
+      ctx.crearBotonSimple('Atrás', () => avanzar(2), 'pill-cta'),
+      ctx.crearBotonSimple('Continuar', () => avanzar(4), 'primary pill-cta')
+    );
+  } else {
+    const q1 = draft.seleccionadas[0];
+    const tpl = PLANTILLAS_METAS.find((p) => p.key === q1.key);
+    const opcionesTmv = Array.from(new Set([
+      tpl?.tmv || `1 ${q1.unidad || 'acción'} de ${q1.titulo}`,
+      '10 minutos',
+      '1 unidad mínima',
+      'Leer 1 página',
+    ])).slice(0, 4);
+    if (!draft.tmvQ1) draft.tmvQ1 = opcionesTmv[0];
 
-    const avisoCtrl = document.createElement('div');
-    const chkMet = esMetricaControlable(q1.metricaNombre);
-    if (!chkMet.controlable && !draft.avisoMetricaMostrado) {
-      avisoCtrl.className = 'row-card';
-      avisoCtrl.style.marginTop = '12px';
-      avisoCtrl.innerHTML = `<div class="item-title">💡 ${chkMet.sugerencia}</div>`;
-      const actsA = document.createElement('div');
-      actsA.className = 'actions';
-      actsA.append(
-        ctx.crearBotonSimple('Sí, cambiar a postulaciones', () => {
-          q1.metricaNombre = 'Postulaciones';
-          draft.avisoMetricaMostrado = true;
-          guardarDraftWizard(draft);
-          ctx.render();
-        }, 'primary'),
-        ctx.crearBotonSimple('No, dejar así', () => {
-          draft.avisoMetricaMostrado = true;
-          guardarDraftWizard(draft);
-          ctx.render();
-        })
-      );
-      avisoCtrl.appendChild(actsA);
-    }
-
-    const iaSmartWrap = document.createElement('div');
-    iaSmartWrap.style.marginTop = '8px';
-    const bSmart = ctx.crearBotonSimple('✨ Reformular como SMART (IA)', async () => {
-      bSmart.disabled = true;
-      msg.textContent = 'Consultando sugerencia...';
-      const r = await ctx.pedirSugerenciaIA('reformular_smart', {
-        titulo: q1.titulo,
-        metricaNombre: q1.metricaNombre,
-        resultadoFinal: q1.resultadoFinal,
-        trimestre: 1,
-        fechaFin: finTrimestreISO(draft.anio, 1),
-      });
-      bSmart.disabled = false;
-      msg.textContent = r.ok ? `Sugerido: ${r.data.titulo} (${r.data.metricaNombre})` : r.error;
-      if (r.ok) {
-        q1.titulo = r.data.titulo;
-        q1.metricaNombre = r.data.metricaNombre;
-        guardarDraftWizard(draft);
-        ctx.render();
-      }
-    });
-    iaSmartWrap.appendChild(bSmart);
-
-    const stepBox = document.createElement('div');
-    stepBox.className = 'row-card';
-    stepBox.style.marginTop = '12px';
-    stepBox.innerHTML = `
-      <div class="section-head" style="margin-bottom:0;">
-        <span class="item-title">Cantidad semanal objetivo</span>
-        <span class="stat-giant" style="font-size:32px;">${q1.cantSem}</span>
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Tu mínimo en un día malo</h2>
+        <div class="muted">Con esto igual cuidás tu racha.</div>
       </div>
     `;
-    const stepBtns = document.createElement('div');
-    stepBtns.className = 'actions';
-    stepBtns.append(
-      ctx.crearBotonSimple('−', () => {
-        q1.cantSem = Math.max(1, (Number(q1.cantSem) || 1) - 1);
-        guardarDraftWizard(draft);
-        ctx.render();
-      }),
-      ctx.crearBotonSimple('+', () => {
-        q1.cantSem = (Number(q1.cantSem) || 1) + 1;
-        guardarDraftWizard(draft);
-        ctx.render();
-      }, 'primary')
-    );
-    stepBox.appendChild(stepBtns);
-
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(4)),
-      ctx.crearBotonSimple('Continuar', () => {
-        if (!q1.metricaNombre.trim()) {
-          msg.textContent = 'Elegí una métrica para medir tu Q1.';
-          return;
-        }
-        draft.pasosPreview = null;
-        avanzar(6);
-      }, 'primary')
-    );
-    card.append(chips, inpMet, avisoCtrl, iaSmartWrap, stepBox, nav, msg);
-  } else if (paso === 6) {
-    const q1 = draft.seleccionadas[0];
-    if (!Array.isArray(draft.pasosPreview) || draft.pasosPreview.length === 0) {
-      const gen = generarRuta({
-        metaId: 'draft_q1',
-        unidad: q1.unidad || 'acciones',
-        inicio: draft.inicioRuta,
-        incremento: draft.incrementoRuta,
-        tope: Math.max(draft.inicioRuta, (Number(q1.cantSem) || 10) * 2),
-        semanaVariante: draft.semanaVariante,
-        variantes: { secundaria: 'presenciales', cantidadSecundaria: 3, primaria: 'web' },
-        semanaPreparacion: draft.semanaPreparacion,
-        eventos: draft.eventoTitulo
-          ? [{ titulo: draft.eventoTitulo, cantidadObjetivo: 2, unidad: 'eventos', submetas: draft.eventoSubmetas.map((t) => ({ titulo: t, hecha: false })) }]
-          : [],
-      });
-      draft.pasosPreview = gen.ok ? gen.pasos : [];
-      guardarDraftWizard(draft);
-    }
-
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<h2 style="margin-bottom:8px;">Así se ve tu camino</h2>
-       <div class="muted" style="margin-bottom:12px;">Ajustá los deslizadores o tocá cualquier nodo para editarlo.</div>`
-    );
-
-    const ctrlBox = document.createElement('div');
-    ctrlBox.className = 'row-card';
-    ctrlBox.style.marginBottom = '12px';
-    ctrlBox.innerHTML = `
-      <label class="field"><span class="field-label">Arranco con: <b id="v-ini">${draft.inicioRuta}</b></span>
-      <input id="sl-ini" type="range" min="1" max="20" value="${draft.inicioRuta}" /></label>
-      <label class="field"><span class="field-label">Subo por semana: <b id="v-inc">+${draft.incrementoRuta}</b></span>
-      <input id="sl-inc" type="range" min="0" max="10" value="${draft.incrementoRuta}" /></label>
-      <label class="field"><span class="field-label">Variante desde semana: <b id="v-var">S${draft.semanaVariante}</b></span>
-      <input id="sl-var" type="range" min="2" max="12" value="${draft.semanaVariante}" /></label>
-    `;
-    const previewWrap = document.createElement('div');
-    previewWrap.className = 'route-zigzag';
-    const pintarPreview = () => {
-      previewWrap.innerHTML = '';
-      const zzPattern = [0, 1, 2, 1, 0, 5, 6, 5];
-      const svgConn = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svgConn.setAttribute('class', 'zigzag-connector');
-      svgConn.setAttribute('aria-hidden', 'true');
-      previewWrap.appendChild(svgConn);
-
-      const nodeButtons = [];
-      draft.pasosPreview.forEach((p, idx) => {
-        const cls = zzPattern[idx % zzPattern.length];
-        const wrap = document.createElement('div');
-        wrap.className = 'route-zigzag-item';
-        const nodeWrap = document.createElement('div');
-        nodeWrap.className = `duolingo-node-wrap zz-s${cls}`;
-
-        const nodeBtn = document.createElement('button');
-        nodeBtn.type = 'button';
-        nodeBtn.className = `duolingo-node ${idx === 0 ? 'now' : ''}`;
-        nodeBtn.textContent = p.tipo === 'evento' ? '⚡' : `S${p.semana}`;
-        nodeBtn.title = p.titulo;
-
-        const lbl = document.createElement('div');
-        lbl.className = 'muted';
-        lbl.style.fontWeight = '700';
-        lbl.style.textAlign = 'center';
-        lbl.textContent = p.titulo;
-
-        nodeBtn.addEventListener('click', () => {
-          abrirBottomSheet({
-            titulo: p.tipo === 'evento' ? 'Editar evento' : `Editar Semana ${p.semana}`,
-            renderBody: (body, cerrar) => {
-              const f = document.createElement('form');
-              f.className = 'stack';
-              f.innerHTML = `
-                <input name="tit" type="text" value="${p.titulo}" />
-                <input name="cant" type="number" min="1" value="${p.cantidadObjetivo}" />
-                <input name="subs" type="text" placeholder="Submetas separadas por coma (máx. 5)" value="${(p.submetas || []).map((s) => s.titulo).join(', ')}" />
-                <button class="primary" type="submit">Aplicar cambio</button>
-              `;
-              f.addEventListener('submit', (e) => {
-                e.preventDefault();
-                p.titulo = f.tit.value.trim() || p.titulo;
-                p.cantidadObjetivo = Math.max(1, Number(f.cant.value) || p.cantidadObjetivo);
-                p.submetas = f.subs.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5).map((titulo) => ({ titulo, hecha: false }));
-                guardarDraftWizard(draft);
-                cerrar();
-                pintarPreview();
-              });
-              body.appendChild(f);
-            },
-          });
-        });
-
-        nodeWrap.append(nodeBtn, lbl);
-        wrap.appendChild(nodeWrap);
-        previewWrap.appendChild(wrap);
-        nodeButtons.push(nodeBtn);
-      });
-
-      requestAnimationFrame(() => {
-        if (!previewWrap.isConnected || nodeButtons.length < 2) return;
-        const boxRect = previewWrap.getBoundingClientRect();
-        svgConn.setAttribute('viewBox', `0 0 ${Math.max(1, boxRect.width)} ${Math.max(1, boxRect.height)}`);
-        let dPath = '';
-        for (let i = 0; i < nodeButtons.length - 1; i++) {
-          const r1 = nodeButtons[i].getBoundingClientRect();
-          const r2 = nodeButtons[i + 1].getBoundingClientRect();
-          const x1 = r1.left - boxRect.left + r1.width / 2;
-          const y1 = r1.top - boxRect.top + r1.height / 2;
-          const x2 = r2.left - boxRect.left + r2.width / 2;
-          const y2 = r2.top - boxRect.top + r2.height / 2;
-          const my = (y1 + y2) / 2;
-          dPath += `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)} `;
-        }
-        svgConn.innerHTML = `<path d="${dPath}" fill="none" stroke="var(--border)" stroke-width="4" stroke-linecap="round" />`;
-      });
-    };
-    const regenerar = () => {
-      draft.inicioRuta = Number(ctrlBox.querySelector('#sl-ini').value);
-      draft.incrementoRuta = Number(ctrlBox.querySelector('#sl-inc').value);
-      draft.semanaVariante = Number(ctrlBox.querySelector('#sl-var').value);
-      ctrlBox.querySelector('#v-ini').textContent = String(draft.inicioRuta);
-      ctrlBox.querySelector('#v-inc').textContent = `+${draft.incrementoRuta}`;
-      ctrlBox.querySelector('#v-var').textContent = `S${draft.semanaVariante}`;
-      const gen = generarRuta({
-        metaId: 'draft_q1',
-        unidad: q1.unidad || 'acciones',
-        inicio: draft.inicioRuta,
-        incremento: draft.incrementoRuta,
-        tope: Math.max(draft.inicioRuta, (Number(q1.cantSem) || 10) * 2),
-        semanaVariante: draft.semanaVariante,
-        variantes: { secundaria: 'presenciales', cantidadSecundaria: 3, primaria: 'web' },
-        semanaPreparacion: draft.semanaPreparacion,
-        eventos: draft.eventoTitulo
-          ? [{ titulo: draft.eventoTitulo, cantidadObjetivo: 2, unidad: 'eventos', submetas: draft.eventoSubmetas.map((t) => ({ titulo: t, hecha: false })) }]
-          : [],
-      });
-      draft.pasosPreview = gen.ok ? gen.pasos : [];
-      guardarDraftWizard(draft);
-      pintarPreview();
-    };
-    ctrlBox.querySelectorAll('input').forEach((s) => s.addEventListener('change', regenerar));
-    card.appendChild(ctrlBox);
-    pintarPreview();
-
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(5)),
-      ctx.crearBotonSimple('Continuar', () => avanzar(7), 'primary')
-    );
-    card.append(previewWrap, nav);
-  } else if (paso === 7) {
-    const q1 = draft.seleccionadas[0];
-    const sugTmv = draft.tmvQ1 || `Hacer 1 ${q1.unidad || 'acción'} de ${q1.titulo}`;
-    if (!draft.woopQ1) draft.woopQ1 = { obstaculo: '', planSiEntonces: '' };
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<div class="muted" style="margin-bottom:8px;">Un día difícil también cuenta si cumplís tu mínimo.</div>
-       <h2 style="margin-bottom:8px;">¿Cuál es tu mínimo en un día malo?</h2>
-       <div class="muted" style="margin-bottom:12px;">Tu mínimo: la versión más chica que igual cuenta para no cortar tu racha.</div>`
-    );
-    const inp = document.createElement('input');
-    inp.type = 'text';
-    inp.value = sugTmv;
-    inp.addEventListener('input', () => {
-      draft.tmvQ1 = inp.value;
-      guardarDraftWizard(draft);
-    });
-
-    const idWrap = document.createElement('div');
-    idWrap.className = 'row-card';
-    idWrap.style.marginTop = '16px';
-    idWrap.innerHTML = `<div class="item-title" style="margin-bottom:4px;">Identidad y plan ante obstáculos (opcional)</div>
-      <div class="muted" style="margin-bottom:8px;">Cada acción suma un voto hacia quién querés ser.</div>`;
-    const idChips = document.createElement('div');
-    idChips.className = 'chips-grid';
-    for (const idOp of [
-      'Una persona constante',
-      'Alguien que cumple su palabra',
-      'Un profesional enfocado',
-      'Alguien que cuida su energía',
-    ]) {
+    const list = document.createElement('div');
+    list.className = 'stack';
+    for (const op of opcionesTmv) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `chip-btn ${draft.identidadQ1 === idOp ? 'selected' : ''}`;
-      b.textContent = idOp;
+      b.className = `goal-card-btn full ${draft.tmvQ1 === op ? 'selected' : ''}`;
+      b.innerHTML = `<span class="item-title">${op}</span>`;
       b.addEventListener('click', () => {
-        draft.identidadQ1 = draft.identidadQ1 === idOp ? '' : idOp;
+        draft.tmvQ1 = op;
         guardarDraftWizard(draft);
         ctx.render();
       });
-      idChips.appendChild(b);
+      list.appendChild(b);
     }
-    const inpId = document.createElement('input');
-    inpId.type = 'text';
-    inpId.style.marginTop = '8px';
-    inpId.placeholder = 'Identidad (ej. Una persona disciplinada)';
-    inpId.value = draft.identidadQ1 || '';
-    inpId.addEventListener('input', () => {
-      draft.identidadQ1 = inpId.value;
-      guardarDraftWizard(draft);
-    });
-
-    const woopObsLbl = document.createElement('div');
-    woopObsLbl.className = 'muted';
-    woopObsLbl.style.marginTop = '12px';
-    woopObsLbl.textContent = '¿Qué obstáculo suele frenarte? (WOOP)';
-    const obsChips = document.createElement('div');
-    obsChips.className = 'chips-grid';
-    obsChips.style.marginTop = '8px';
-    const SUG_WOOP = [
-      { obs: 'Postergo al empezar', plan: 'Si me trabo, entonces hago solo 5 minutos de la Roca' },
-      { obs: 'Llego cansado a la tarde', plan: 'Si llego cansado, entonces cumplo mi mínimo antes de sentarme' },
-      { obs: 'Me distraigo con el celular', plan: 'Si miro redes, entonces dejo el celular lejos y arranco 1 bloque' },
-    ];
-    for (const item of SUG_WOOP) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `chip-btn ${draft.woopQ1.obstaculo === item.obs ? 'selected' : ''}`;
-      b.textContent = item.obs;
-      b.addEventListener('click', () => {
-        draft.woopQ1 = { obstaculo: item.obs, planSiEntonces: item.plan };
-        guardarDraftWizard(draft);
-        ctx.render();
-      });
-      obsChips.appendChild(b);
-    }
-    const inpPlanWoop = document.createElement('input');
-    inpPlanWoop.type = 'text';
-    inpPlanWoop.style.marginTop = '8px';
-    inpPlanWoop.placeholder = 'Si [obstáculo], entonces [acción mínima]';
-    inpPlanWoop.value = draft.woopQ1.planSiEntonces || '';
-    inpPlanWoop.addEventListener('input', () => {
-      draft.woopQ1.planSiEntonces = inpPlanWoop.value;
-      guardarDraftWizard(draft);
-    });
-
-    idWrap.append(idChips, inpId, woopObsLbl, obsChips, inpPlanWoop);
-
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(6)),
-      ctx.crearBotonSimple('Continuar', () => {
-        draft.tmvQ1 = inp.value.trim() || sugTmv;
-        avanzar(8);
-      }, 'primary')
+    body.appendChild(list);
+    footer.append(
+      ctx.crearBotonSimple('Atrás', () => avanzar(3), 'pill-cta'),
+      ctx.crearBotonSimple('EMPEZAR', finalizarIntro, 'primary pill-cta')
     );
-    card.append(inp, idWrap, nav);
-  } else if (paso === 8) {
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<h2 style="margin-bottom:8px;">Metas Q2–Q4 (opcional)</h2>
-       <div class="muted" style="margin-bottom:12px;">Solo 3 hitos mensuales sugeridos por trimestre.</div>`
-    );
-    const stack = document.createElement('div');
-    stack.className = 'stack';
-    const resto = draft.seleccionadas.slice(1);
-    if (resto.length === 0) {
-      stack.innerHTML = '<div class="muted">Elegiste 1 sola meta. Podés sumar más desde Año cuando quieras.</div>';
-    } else {
-      resto.forEach((m, idx) => {
-        const box = document.createElement('div');
-        box.className = 'row-card';
-        box.innerHTML = `<div class="section-head"><span class="goal-badge goal-${m.color || 'orange'}">Q${idx + 2} · ${m.titulo}</span></div>`;
-        for (let hIdx = 0; hIdx < 3; hIdx++) {
-          const inpH = document.createElement('input');
-          inpH.type = 'text';
-          inpH.placeholder = `Hito Mes ${hIdx + 1}`;
-          inpH.value = m.hitos?.[hIdx] || '';
-          inpH.addEventListener('input', () => {
-            m.hitos[hIdx] = inpH.value;
-            guardarDraftWizard(draft);
-          });
-          box.appendChild(inpH);
-        }
-        stack.appendChild(box);
-      });
-    }
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '16px';
-    nav.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(7)),
-      ctx.crearBotonSimple('Continuar', () => avanzar(9), 'primary'),
-      ctx.crearBotonSimple('Saltar', () => avanzar(9))
-    );
-    card.append(stack, nav);
-  } else {
-    card.insertAdjacentHTML(
-      'beforeend',
-      `<div class="muted" style="margin-bottom:8px;">Ya sabés qué hacer hoy.</div>
-       <h2 style="margin-bottom:8px;">¡Tu año está listo!</h2>`
-    );
-    const cad = document.createElement('div');
-    cad.className = 'stack';
-    draft.seleccionadas.forEach((m, idx) => {
-      const r = document.createElement('div');
-      r.className = 'row-card';
-      r.innerHTML = `<div class="section-head" style="margin-bottom:0;"><span class="goal-badge goal-${m.color || 'blue'}">Q${idx + 1}</span><b>${m.icono || '🎯'} ${m.titulo}</b></div>${m.eslabon ? `<div class="muted">Por qué ahora: ${m.eslabon}</div>` : ''}`;
-      cad.appendChild(r);
-    });
-    if (!esMovimientoReducido()) {
-      mostrarCelebracionLottie({
-        nombre: 'fin-anio',
-        titulo: '¡Tu año está listo!',
-        subtitulo: 'Ya sabés qué hacer hoy.',
-      });
-    }
-
-    const btnEmpezar = document.createElement('button');
-    btnEmpezar.type = 'button';
-    btnEmpezar.className = 'primary';
-    btnEmpezar.style.width = '100%';
-    btnEmpezar.style.marginTop = '16px';
-    btnEmpezar.textContent = '🚀 Empezar hoy';
-    btnEmpezar.addEventListener('click', () => {
-      const now = Date.now();
-      const inicioCiclo = draft.inicio || trimestreDetallable(new Date());
-      const slots = trimestresConsecutivos(inicioCiclo);
-      const planId = `plan_${inicioCiclo.anio}`;
-      const planObj = {
-        id: planId,
-        anio: inicioCiclo.anio,
-        inicio: inicioCiclo,
-        creadoEn: now,
-        mision: draft.mision || 'Mi plan anual',
-        areas: Object.keys(draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 }),
-        evaluacionAreas: draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 },
-        armando: false,
-        pasoAsistente: 9,
-        updatedAt: now,
-        deleted: false,
-      };
-      ctx.state.planesAnuales = ctx.mergeLWWLocal(ctx.state.planesAnuales, [planObj]);
-      ctx.state.pendientes.planesAnuales[planObj.id] = planObj;
-
-      const metasNuevas = [];
-      const pasosNuevos = [];
-      const acumMetas = [];
-      draft.seleccionadas.forEach((m, idx) => {
-        const slot = slots[idx] || { anio: inicioCiclo.anio, trimestre: idx + 1, fechaFin: finTrimestreISO(inicioCiclo.anio, idx + 1) };
-        const cantObjetivo = idx === 0 ? (Number(m.cantSem) || 10) * 12 : Math.max(1, (m.hitos || []).filter(Boolean).length || 3);
-        const rM = validarMeta12S(acumMetas, {
-          id: `meta_${slot.anio}_q${slot.trimestre}_${now}`,
-          titulo: m.titulo,
-          metricaNombre: m.metricaNombre || 'acciones',
-          valorActual: 0,
-          valorObjetivo: cantObjetivo,
-          fechaFin: slot.fechaFin,
-          anio: slot.anio,
-          trimestre: slot.trimestre,
-          metaAnualId: planId,
-          resultadoFinal: m.resultadoFinal || '',
-          hitos: (m.hitos || []).filter(Boolean).slice(0, 3).map((h) => ({ titulo: h, completado: false })),
-          color: m.color || null,
-          icono: m.icono || null,
-          eslabon: m.eslabon || '',
-          identidad: idx === 0 ? (draft.identidadQ1 || '').trim() : '',
-          woop: idx === 0 && draft.woopQ1 && (draft.woopQ1.obstaculo || draft.woopQ1.planSiEntonces)
-            ? {
-                obstaculo: (draft.woopQ1.obstaculo || '').trim(),
-                planSiEntonces: (draft.woopQ1.planSiEntonces || '').trim(),
-              }
-            : null,
-          activa: true,
-        });
-        if (rM.ok) {
-          acumMetas.push(rM.meta);
-          const syncM = { ...rM.meta, updatedAt: now, deleted: false };
-          metasNuevas.push(syncM);
-          if (idx === 0 && Array.isArray(draft.pasosPreview)) {
-            let baseP = [];
-            for (const rawP of draft.pasosPreview) {
-              const rP = validarPasoRuta(baseP, {
-                ...rawP,
-                id: `${syncM.id}_${rawP.tipo === 'evento' ? `ev_${Math.random().toString(36).slice(2, 6)}` : `s${rawP.semana}`}`,
-                metaId: syncM.id,
-              });
-              if (rP.ok) {
-                baseP.push(rP.paso);
-                pasosNuevos.push({ ...rP.paso, updatedAt: now, deleted: false });
-              }
-            }
-          }
-        }
-      });
-
-      if (metasNuevas.length > 0) {
-        ctx.state.metas = ctx.mergeLWWLocal(ctx.state.metas, metasNuevas);
-        for (const m of metasNuevas) ctx.state.pendientes.metas[m.id] = m;
-      }
-      if (pasosNuevos.length > 0) {
-        ctx.state.pasosRuta = ctx.mergeLWWLocal(ctx.state.pasosRuta, pasosNuevos);
-        for (const p of pasosNuevos) ctx.state.pendientes.pasosRuta[p.id] = p;
-      }
-
-      if (draft.tmvQ1 && metasNuevas[0]) {
-        const rHab = crearHabito({
-          nombre: metasNuevas[0].titulo,
-          habitoPrevio: 'Preparar mi espacio la noche anterior',
-          disparadorRutina: 'termino mi desayuno',
-          accion: draft.tmvQ1,
-          versionMinima: draft.tmvQ1,
-          metaId: metasNuevas[0].id,
-        });
-        if (rHab.ok) {
-          const hSync = { ...rHab.habito, updatedAt: now, deleted: false };
-          delete hSync.estadoHoy;
-          ctx.state.habitos = ctx.mergeLWWLocal(ctx.state.habitos, [hSync]);
-          ctx.state.pendientes.habitos[hSync.id] = hSync;
-        }
-      }
-
-      try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
-      modoForzado = null;
-      ctx.guardarEstado();
-      ctx.sincronizar();
-      ctx.mostrarVista('hoy');
-    });
-
-    const nav = document.createElement('div');
-    nav.className = 'actions';
-    nav.style.marginTop = '12px';
-    nav.appendChild(ctx.crearBotonSimple('Atrás', () => avanzar(8)));
-    card.append(cad, btnEmpezar, nav);
   }
 
-  root.appendChild(card);
+  screen.append(body, footer);
+  root.appendChild(screen);
 }
 
 function renderAnimacionCierre(root, mensaje, subtitulo, onDone, nombreLottie = 'fin-semana') {

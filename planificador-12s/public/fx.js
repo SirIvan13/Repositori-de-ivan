@@ -99,6 +99,7 @@ export function renderAnilloSegmentadoSVG({
   porcentaje = null,
   segmentos = [],
   textoCentro = null,
+  subtextoCentro = '',
 } = {}) {
   const r = (size - strokeWidth) / 2;
   const c = 2 * Math.PI * r;
@@ -152,12 +153,17 @@ export function renderAnilloSegmentadoSVG({
     ? '—'
     : `${pct}%`;
 
+  const subHtml = subtextoCentro ? `<span class="ring-sub">${subtextoCentro}</span>` : '';
+
   return `
     <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
       <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${strokeWidth}" />
       ${arcos}
     </svg>
-    <span class="ring-text">${label}</span>
+    <div class="ring-center">
+      <span class="ring-text ${size >= 120 ? 'ring-text-hero' : ''}">${label}</span>
+      ${subHtml}
+    </div>
   `;
 }
 
@@ -251,6 +257,81 @@ export function mostrarCelebracionLottie({
   overlay.addEventListener('click', cerrar);
   reproducirLottie({ container: box, nombre, loop: false });
   setTimeout(cerrar, durMs);
+}
+
+/**
+ * Fase 15.3: Celebración a pantalla completa estilo Duolingo (sin mascota).
+ */
+export function mostrarCelebracionRacha({
+  nombre = 'racha-llama',
+  titulo = '¡Roca cumplida!',
+  subtitulo = '',
+  diasSemana = [],
+  diaHoyIdx = 0,
+  onContinuar = null,
+} = {}) {
+  if (typeof document === 'undefined') return;
+  if (!esMovimientoReducido()) {
+    tocarSonido('celebrate');
+  }
+
+  const prev = document.getElementById('streak-overlay-root');
+  if (prev) prev.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'streak-overlay-root';
+  overlay.className = 'streak-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', titulo);
+
+  const lottieWrap = document.createElement('div');
+  lottieWrap.className = 'lottie-box lottie-hero';
+
+  const h = document.createElement('h2');
+  h.className = 'streak-hero-title';
+  h.textContent = titulo;
+
+  const sub = document.createElement('div');
+  sub.className = 'muted';
+  sub.style.textAlign = 'center';
+  sub.textContent = subtitulo;
+
+  const letras = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+  const strip = document.createElement('div');
+  strip.className = 'streak-week-mini';
+  for (let i = 0; i < 7; i++) {
+    const dInfo = diasSemana[i] || { estado: i === diaHoyIdx ? 'cumplido' : 'pendiente' };
+    const on = dInfo.estado === 'cumplido' || dInfo.estado === 'tmv';
+    const pill = document.createElement('div');
+    pill.className = `streak-mini-day ${on ? 'on' : ''} ${i === diaHoyIdx ? 'hoy' : ''}`;
+    pill.innerHTML = `<span>${letras[i]}</span><span class="streak-mini-dot">${on ? '✓' : ''}</span>`;
+    strip.appendChild(pill);
+  }
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'primary pill-cta';
+  btn.textContent = 'CONTINUAR';
+
+  const cerrar = () => {
+    document.removeEventListener('keydown', onEsc);
+    if (overlay.isConnected) overlay.remove();
+    if (typeof onContinuar === 'function') onContinuar();
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') cerrar();
+  };
+  btn.addEventListener('click', cerrar);
+  document.addEventListener('keydown', onEsc);
+
+  overlay.append(lottieWrap, h);
+  if (subtitulo) overlay.appendChild(sub);
+  if (diasSemana.length > 0) overlay.appendChild(strip);
+  overlay.appendChild(btn);
+  document.body.appendChild(overlay);
+
+  reproducirLottie({ container: lottieWrap, nombre, loop: false });
 }
 
 export function iconoLlamaSVG(salto = false) {

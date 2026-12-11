@@ -141,6 +141,40 @@ export function renderTrimestre(ctx) {
     ctx.crearBotonSimple('Editar ruta', () => {
       editandoRutaEnTrimestre = true;
       ctx.render();
+    }),
+    ctx.crearBotonSimple('Identidad y plan', () => {
+      abrirBottomSheet({
+        titulo: 'Identidad y plan ante obstáculos',
+        renderBody: (body, cerrar) => {
+          const f = document.createElement('form');
+          f.className = 'stack';
+          const idVal = meta.identidad || '';
+          const obsVal = meta.woop?.obstaculo || '';
+          const planVal = meta.woop?.planSiEntonces || '';
+          f.innerHTML = `
+            <label class="field"><span class="field-label">Soy alguien que… (identidad)</span>
+            <input name="identidad" type="text" placeholder="Ej. Una persona constante" value="${idVal}" /></label>
+            <label class="field"><span class="field-label">Obstáculo frecuente</span>
+            <input name="obstaculo" type="text" placeholder="Ej. Llego cansado a la tarde" value="${obsVal}" /></label>
+            <label class="field"><span class="field-label">Si pasa eso, entonces…</span>
+            <input name="plan" type="text" placeholder="Ej. Hago 1 unidad antes de sentarme" value="${planVal}" /></label>
+            <button class="primary" type="submit">Guardar</button>
+          `;
+          f.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const identidad = f.identidad.value.trim();
+            const obs = f.obstaculo.value.trim();
+            const plan = f.plan.value.trim();
+            cerrar();
+            ctx.guardarEnColeccion('metas', {
+              ...meta,
+              identidad,
+              woop: obs || plan ? { obstaculo: obs, planSiEntonces: plan } : null,
+            });
+          });
+          body.appendChild(f);
+        },
+      });
     })
   );
   cardHead.appendChild(actMeta);
@@ -322,7 +356,9 @@ export function renderTrimestre(ctx) {
       `;
 
       const metaTags = [];
-      if (p.variante) metaTags.push(`variante: ${p.variante}`);
+      if (p.variante && !String(p.titulo || '').toLowerCase().includes(String(p.variante).toLowerCase())) {
+        metaTags.push(p.variante);
+      }
       if (isMoved) metaTags.push(`movido de S${p.origenSemana}`);
       if (metaTags.length > 0) {
         const tagEl = document.createElement('div');
@@ -367,133 +403,86 @@ export function renderTrimestre(ctx) {
     routeList.appendChild(item);
   });
 
-  // Eventos (sin semana fija, con chips Hoy / Mañana / Elegir día sin input nativo)
-  for (const ev of eventos) {
-    const prog = progresoPaso(ev, ctx.state.tareas);
-    const done = prog.porcentaje >= 100;
-    const item = document.createElement('div');
-    item.className = 'route-zigzag-item';
-
-    const nodeWrap = document.createElement('div');
-    nodeWrap.className = 'duolingo-node-wrap zz-s0';
-    const badgeEv = document.createElement('span');
-    badgeEv.className = `duolingo-node ${done ? 'done' : ''}`;
-    badgeEv.textContent = '⚡';
-    nodeWrap.appendChild(badgeEv);
-    nodoBtns.push(badgeEv);
-
-    const card = document.createElement('article');
-    card.className = 'row-card';
-    card.style.width = '100%';
-    card.innerHTML = `
-      <div class="section-head" style="margin-bottom:4px;">
-        <b>${ev.titulo}</b>
-        <span class="pill acc">evento · ${prog.hechas}/${prog.total}</span>
-      </div>
-      <div class="bar ${done ? 'ok' : ''}"><div class="bar-fill" style="width:${prog.porcentaje}%"></div></div>
-    `;
-
-    if (Array.isArray(ev.submetas) && ev.submetas.length > 0) {
-      const det = document.createElement('details');
-      det.className = 'collapsible';
-      det.innerHTML = `<summary>Plantilla de submetas (${ev.submetas.length})</summary>`;
-      const ul = document.createElement('div');
-      ul.className = 'submeta-list';
-      for (const s of ev.submetas) {
-        const itemS = document.createElement('div');
-        itemS.className = 'muted';
-        itemS.textContent = `○ ${s.titulo}`;
-        ul.appendChild(itemS);
-      }
-      det.appendChild(ul);
-      card.appendChild(det);
-    }
-
-    const agendarEnFecha = (fechaElegida) => {
-      msgAgenda.textContent = '';
-      const res = agendarEventoPaso({
-        paso: ev,
-        fecha: fechaElegida,
-        tareasExistentes: ctx.state.tareas,
-      });
-      if (!res.ok) {
-        msgAgenda.textContent = res.error;
-        return;
-      }
-      msgAgenda.textContent = `Agendado "${res.tarea.titulo}" para ${res.tarea.fecha}.`;
-      ctx.guardarEnColeccion('tareas', res.tarea);
-    };
-
-    const agForm = document.createElement('div');
-    agForm.className = 'chips-grid';
-    agForm.style.marginTop = '8px';
-    const hoyISO = ctx.hoy();
-    const mananaISO = sumarDiasISO(hoyISO, 1);
-
-    const cHoy = document.createElement('button');
-    cHoy.type = 'button';
-    cHoy.className = 'chip-btn';
-    cHoy.textContent = 'Agendar Hoy';
-    cHoy.addEventListener('click', () => agendarEnFecha(hoyISO));
-
-    const cMan = document.createElement('button');
-    cMan.type = 'button';
-    cMan.className = 'chip-btn';
-    cMan.textContent = 'Mañana';
-    cMan.addEventListener('click', () => agendarEnFecha(mananaISO));
-
-    const cElegir = document.createElement('button');
-    cElegir.type = 'button';
-    cElegir.className = 'chip-btn';
-    cElegir.textContent = 'Elegir día';
-    cElegir.addEventListener('click', () => {
-      abrirBottomSheet({
-        titulo: `Agendar "${ev.titulo}"`,
-        renderBody: (body, cerrar) => {
-          const grid = document.createElement('div');
-          grid.className = 'chips-grid';
-          for (let d = 0; d < 14; d++) {
-            const fISO = sumarDiasISO(hoyISO, d);
-            const dt = new Date(`${fISO}T12:00:00Z`);
-            const lbl = d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : `${['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][dt.getUTCDay()]} ${fISO.slice(5)}`;
-            const chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'chip-btn';
-            chip.textContent = lbl;
-            chip.addEventListener('click', () => {
+  // Botones/chips separados para eventos (fuera del camino principal)
+  if (eventos.length > 0) {
+    const evBar = document.createElement('div');
+    evBar.className = 'actions';
+    evBar.style.marginBottom = '12px';
+    for (const ev of eventos) {
+      const prog = progresoPaso(ev, ctx.state.tareas);
+      const chip = ctx.crearBotonSimple(`+ Registrar ${ev.titulo.toLowerCase()} (${prog.hechas}/${prog.total})`, () => {
+        const hoyISO = ctx.hoy();
+        abrirBottomSheet({
+          titulo: ev.titulo,
+          renderBody: (body, cerrar) => {
+            const agendarEnFecha = (fechaElegida) => {
+              msgAgenda.textContent = '';
+              const res = agendarEventoPaso({
+                paso: ev,
+                fecha: fechaElegida,
+                tareasExistentes: ctx.state.tareas,
+              });
+              if (!res.ok) {
+                msgAgenda.textContent = res.error;
+                cerrar();
+                return;
+              }
+              msgAgenda.textContent = `Agendado "${res.tarea.titulo}" para ${res.tarea.fecha}.`;
               cerrar();
-              agendarEnFecha(fISO);
-            });
-            grid.appendChild(chip);
-          }
-          body.appendChild(grid);
-        },
+              ctx.guardarEnColeccion('tareas', res.tarea);
+            };
+            const wrap = document.createElement('div');
+            wrap.className = 'stack';
+            if (Array.isArray(ev.submetas) && ev.submetas.length > 0) {
+              const ul = document.createElement('div');
+              ul.className = 'submeta-list';
+              for (const s of ev.submetas) {
+                const line = document.createElement('div');
+                line.className = 'muted';
+                line.textContent = `○ ${s.titulo}`;
+                ul.appendChild(line);
+              }
+              wrap.appendChild(ul);
+            }
+            const grid = document.createElement('div');
+            grid.className = 'chips-grid';
+            for (let d = 0; d < 10; d++) {
+              const fISO = sumarDiasISO(hoyISO, d);
+              const dt = new Date(`${fISO}T12:00:00Z`);
+              const lbl = d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : `${['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][dt.getUTCDay()]} ${fISO.slice(5)}`;
+              const cBtn = document.createElement('button');
+              cBtn.type = 'button';
+              cBtn.className = `chip-btn ${d === 0 ? 'selected' : ''}`;
+              cBtn.textContent = lbl;
+              cBtn.addEventListener('click', () => agendarEnFecha(fISO));
+              grid.appendChild(cBtn);
+            }
+            wrap.appendChild(grid);
+            body.appendChild(wrap);
+          },
+        });
       });
-    });
-
-    agForm.append(cHoy, cMan, cElegir);
-    card.appendChild(agForm);
-
-    item.append(nodeWrap, card);
-    routeList.appendChild(item);
+      evBar.appendChild(chip);
+    }
+    secRuta.appendChild(evBar);
   }
 
-  // S13 Revisión de trimestre (sin jerga técnica)
-  const item13 = document.createElement('div');
-  item13.className = 'route-zigzag-item';
-  const node13 = document.createElement('span');
-  node13.className = `duolingo-node zz-s0 ${semInfo.esRevision && slotSel.trimestre === semInfo.trimestre ? 'now' : ''}`;
-  node13.textContent = 'S13';
-  const card13 = document.createElement('article');
-  card13.className = 'row-card';
-  card13.style.width = '100%';
-  card13.innerHTML = `
-    <b>Revisión de trimestre</b>
-    <div class="muted">Semana de cierre y preparación del próximo trimestre.</div>
-  `;
-  item13.append(node13, card13);
-  routeList.appendChild(item13);
-  nodoBtns.push(node13);
+  // Nodo final del camino = OBJETIVO REAL (nunca un evento)
+  const itemFin = document.createElement('div');
+  itemFin.className = 'route-zigzag-item';
+  const nodeWrapFin = document.createElement('div');
+  nodeWrapFin.className = 'duolingo-node-wrap zz-s0';
+  const nodeFin = document.createElement('span');
+  nodeFin.className = `duolingo-node ${derivado >= (Number(meta.valorObjetivo) || 1) ? 'done' : 'now'}`;
+  nodeFin.textContent = '🏆';
+  const lblFin = document.createElement('div');
+  lblFin.className = 'item-title';
+  lblFin.style.textAlign = 'center';
+  lblFin.textContent = meta.resultadoFinal || meta.titulo;
+  nodeWrapFin.append(nodeFin, lblFin);
+  itemFin.appendChild(nodeWrapFin);
+  routeList.appendChild(itemFin);
+  nodoBtns.push(nodeFin);
 
   requestAnimationFrame(() => {
     if (!routeList.isConnected || nodoBtns.length < 2) return;
@@ -515,4 +504,19 @@ export function renderTrimestre(ctx) {
 
   secRuta.append(routeList, msgAgenda);
   root.appendChild(secRuta);
+
+  // S13 Revisión de trimestre (tarjeta aparte debajo de la ruta)
+  const card13 = document.createElement('article');
+  card13.className = 'row-card';
+  card13.style.marginTop = '12px';
+  if (semInfo.esRevision && slotSel.trimestre === semInfo.trimestre) {
+    card13.style.borderColor = 'var(--accent)';
+  }
+  card13.innerHTML = `
+    <div class="section-head" style="margin-bottom:0;">
+      <b>S13 · Revisión de trimestre</b>
+      <span class="pill">Cierre</span>
+    </div>
+  `;
+  root.appendChild(card13);
 }
