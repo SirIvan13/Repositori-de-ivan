@@ -90,8 +90,28 @@ export const COLOR_META_CSS = {
   green: 'var(--goal-green)',
 };
 
+export const COLOR_META_BG15 = {
+  blue: 'rgba(59, 130, 246, 0.16)',
+  orange: 'rgba(245, 158, 11, 0.16)',
+  purple: 'rgba(139, 92, 246, 0.16)',
+  pink: 'rgba(236, 72, 153, 0.16)',
+  teal: 'rgba(6, 182, 212, 0.16)',
+  green: 'rgba(16, 185, 129, 0.16)',
+};
+
+const GRADIENTES_META = {
+  blue: ['#60A5FA', '#3B82F6'],
+  orange: ['#FBBF24', '#F59E0B'],
+  purple: ['#A78BFA', '#8B5CF6'],
+  pink: ['#F472B6', '#EC4899'],
+  teal: ['#22D3EE', '#06B6D4'],
+  green: ['#34D399', '#10B981'],
+  accent: ['#60A5FA', '#3B82F6'],
+  done: ['#34D399', '#10B981'],
+};
+
 /**
- * Dibuja un anillo SVG segmentado por meta sin mezclar colores entre sí.
+ * Dibuja un anillo SVG segmentado por meta con linearGradient, puntas redondeadas y drop-shadow.
  */
 export function renderAnilloSegmentadoSVG({
   size = 80,
@@ -111,8 +131,9 @@ export function renderAnilloSegmentadoSVG({
   const conFraccion = (segmentos || []).filter((s) => Number(s.fraccion) > 0);
   if (conFraccion.length > 0) {
     for (const s of conFraccion) {
+      const ck = GRADIENTES_META[s.color] ? s.color : 'accent';
       activos.push({
-        color: COLOR_META_CSS[s.color] || 'var(--accent)',
+        colorKey: ck,
         fraccion: Math.min(1, Math.max(0, Number(s.fraccion))),
       });
     }
@@ -122,28 +143,35 @@ export function renderAnilloSegmentadoSVG({
     if (sumHechas > 0) {
       const fracTotal = pct / 100;
       for (const s of conHechas) {
+        const ck = GRADIENTES_META[s.color] ? s.color : 'accent';
         activos.push({
-          color: COLOR_META_CSS[s.color] || 'var(--accent)',
+          colorKey: ck,
           fraccion: fracTotal * (Number(s.hechas) / sumHechas),
         });
       }
     } else {
       activos.push({
-        color: pct === 100 ? 'var(--done)' : 'var(--accent)',
+        colorKey: pct === 100 ? 'done' : 'accent',
         fraccion: pct / 100,
       });
     }
   }
 
+  const defs = Object.entries(GRADIENTES_META)
+    .map(
+      ([k, [c1, c2]]) =>
+        `<linearGradient id="ring-grad-${k}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient>`
+    )
+    .join('');
+
   let acum = 0;
-  const cap = activos.length === 1 ? 'round' : 'butt';
   const arcos = activos
     .map((seg) => {
       const len = Math.max(0, Math.min(c - acum, seg.fraccion * c));
       if (len <= 0.01) return '';
       const offset = -acum;
       acum += len;
-      return `<circle class="ring-seg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${seg.color}" stroke-width="${strokeWidth}" stroke-linecap="${cap}" stroke-dasharray="${len.toFixed(2)} ${(c - len).toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />`;
+      return `<circle class="ring-seg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="url(#ring-grad-${seg.colorKey})" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${(c - len).toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />`;
     })
     .join('');
 
@@ -156,12 +184,13 @@ export function renderAnilloSegmentadoSVG({
   const subHtml = subtextoCentro ? `<span class="ring-sub">${subtextoCentro}</span>` : '';
 
   return `
-    <svg class="ring-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+    <svg class="ring-svg ring-glow" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+      <defs>${defs}</defs>
       <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${strokeWidth}" />
       ${arcos}
     </svg>
     <div class="ring-center">
-      <span class="ring-text ${size >= 120 ? 'ring-text-hero' : ''}">${label}</span>
+      <span class="ring-text ${size >= 100 ? 'ring-text-hero' : ''}">${label}</span>
       ${subHtml}
     </div>
   `;
@@ -264,7 +293,7 @@ export function mostrarCelebracionLottie({
  */
 export function mostrarCelebracionRacha({
   nombre = 'racha-llama',
-  titulo = '¡Roca cumplida!',
+  titulo = '¡Actividad cumplida!',
   subtitulo = '',
   diasSemana = [],
   diaHoyIdx = 0,
@@ -312,7 +341,7 @@ export function mostrarCelebracionRacha({
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'primary pill-cta';
-  btn.textContent = 'CONTINUAR';
+  btn.textContent = 'Continuar';
 
   const cerrar = () => {
     document.removeEventListener('keydown', onEsc);

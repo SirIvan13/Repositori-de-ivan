@@ -5,12 +5,14 @@ import {
   MAX_TAREAS_DIARIAS,
   calcularCumplimiento,
   crearHabito,
+  esHabitoCopiaDeMeta,
   formatearPayloadNotificacionDiaria,
   inferirTrimestre,
   obtenerTareasActivas,
   validarMeta12S,
   validarPasoRuta,
   validarSubmetas,
+  validarTimeBlocks,
 } from './reglas.js';
 
 export function fechaEnTimezone(timezone = 'America/Argentina/Buenos_Aires', ahora = new Date()) {
@@ -97,12 +99,19 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     }
   }
 
-  // Validar RN004 en hábitos no borrados
+  // Validar RN004 y no duplicación de metas como hábitos (V4 17.3)
   for (const h of habitos) {
     if (h.deleted) continue;
     const check = crearHabito(h);
     if (!check.ok) {
       return { ok: false, codigo: 'HABITO_INVALIDO', error: `RN004: ${check.error}` };
+    }
+    if (esHabitoCopiaDeMeta(h, metas)) {
+      return {
+        ok: false,
+        codigo: 'HABITO_DUPLICA_META',
+        error: 'Una meta trimestral no puede registrarse como hábito.',
+      };
     }
   }
 
@@ -145,7 +154,7 @@ export function aplicarSyncYValidar(db, cambios = {}) {
     if (!check.ok) {
       return { ok: false, codigo: check.codigo, error: check.error };
     }
-    if (p.tipo !== 'evento' && p.estado !== 'movido') {
+    if (p.tipo !== 'evento' && p.tipo !== 'checkpoint' && p.estado !== 'movido') {
       const clave = `${p.metaId}:${p.semana}`;
       const cant = (pasosPorMetaSemana.get(clave) || 0) + 1;
       pasosPorMetaSemana.set(clave, cant);
@@ -179,6 +188,13 @@ export function aplicarSyncYValidar(db, cambios = {}) {
           return { ok: false, codigo: 'PLAN_INVALIDO', error: 'evaluacionAreas debe estar entre 1 y 10.' };
         }
       }
+    }
+    if (pa.timeBlocks !== undefined) {
+      const checkTB = validarTimeBlocks(pa.timeBlocks);
+      if (!checkTB.ok) {
+        return { ok: false, codigo: checkTB.codigo, error: checkTB.error };
+      }
+      pa.timeBlocks = checkTB.timeBlocks;
     }
   }
 

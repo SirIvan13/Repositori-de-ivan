@@ -1,17 +1,18 @@
 import {
   MAX_ACCIONES_SEMANALES_META,
+  MAX_TAREAS_DIARIAS,
   agregarTareaDiaria,
   calcularRecordsPersonales,
   cerrarSemana,
   crearHabito,
-  esMetricaControlable,
-  estadoPretemporada,
+  esHabitoCopiaDeMeta,
+  esTimeBlockEditable,
   eventosCelebracion,
-  generarRuta,
   inferirTrimestre,
   insightSemanal,
   marcarHighlight,
   moverPaso,
+  obtenerTareasActivas,
   progresoAnio,
   progresoMeta,
   semanaDelTrimestre,
@@ -19,23 +20,91 @@ import {
   trimestresConsecutivos,
   validarMeta12S,
   validarPasoRuta,
+  validarTimeBlocks,
   valorActualDerivadoMeta,
 } from '/domain/reglas.js';
 import {
+  COLOR_META_BG15,
+  COLOR_META_CSS,
   abrirBottomSheet,
   esMovimientoReducido,
   mostrarCelebracionLottie,
   reproducirLottie,
+  renderAnilloSegmentadoSVG,
   tocarSonido,
 } from '/fx.js';
+import {
+  ICON_BOOK,
+  ICON_BRIEFCASE,
+  ICON_CLOCK,
+  ICON_DUMBBELL,
+  ICON_EDIT,
+  ICON_HEART,
+  ICON_TARGET,
+  ICON_WALLET,
+  iconoMetaSVG,
+} from '/icons.js';
 
 const AREAS_BASE = [
-  { key: 'trabajo', label: '💼 Trabajo' },
-  { key: 'salud', label: '💪 Salud' },
-  { key: 'relaciones', label: '❤️ Relaciones' },
-  { key: 'crecimiento', label: '🌱 Crecimiento (opc.)' },
-  { key: 'familia', label: '🏡 Familia (opc.)' },
-  { key: 'finanzas', label: '💰 Finanzas (opc.)' },
+  { key: 'trabajo', label: 'Trabajo', icon: ICON_BRIEFCASE },
+  { key: 'salud', label: 'Salud', icon: ICON_DUMBBELL },
+  { key: 'relaciones', label: 'Relaciones', icon: ICON_HEART },
+  { key: 'crecimiento', label: 'Crecimiento', icon: ICON_BOOK },
+  { key: 'finanzas', label: 'Finanzas', icon: ICON_WALLET },
+];
+
+const HABITOS_REALES_SUGERIDOS = [
+  {
+    key: 'agua',
+    nombre: 'Hidratación',
+    habitoPrevio: 'Dejar botella llena en la mesa',
+    disparadorRutina: 'termino de desayunar',
+    accion: 'Tomar un vaso de agua',
+    versionMinima: 'Tomar medio vaso de agua',
+  },
+  {
+    key: 'caminar',
+    nombre: 'Caminar 20 min',
+    habitoPrevio: 'Dejar zapatillas a la vista',
+    disparadorRutina: 'cierro la computadora',
+    accion: 'Salir a caminar 20 minutos',
+    versionMinima: 'Caminar 5 minutos',
+  },
+  {
+    key: 'leer',
+    nombre: 'Lectura diaria',
+    habitoPrevio: 'Dejar el libro sobre la almohada',
+    disparadorRutina: 'me acuesto a dormir',
+    accion: 'Leer 10 páginas',
+    versionMinima: 'Leer 1 página',
+  },
+  {
+    key: 'orden',
+    nombre: 'Ordenar espacio',
+    habitoPrevio: 'Dejar escritorio despejado',
+    disparadorRutina: 'termino el día',
+    accion: 'Ordenar en 5 minutos',
+    versionMinima: 'Guardar lo urgente en 1 minuto',
+  },
+];
+
+const TIMEBLOCKS_DEFAULT = [
+  {
+    id: 'tb_manana',
+    titulo: 'Enfoque de mañana',
+    diasSemana: [1, 2, 3, 4, 5],
+    horaInicio: '09:00',
+    horaFin: '11:00',
+    duracionPomodoroMin: 25,
+  },
+  {
+    id: 'tb_tarde',
+    titulo: 'Bloque de tarde',
+    diasSemana: [1, 2, 3, 4, 5],
+    horaInicio: '15:00',
+    horaFin: '16:30',
+    duracionPomodoroMin: 25,
+  },
 ];
 
 const DRAFT_KEY = 'p12s_wizard_draft_v1';
@@ -46,25 +115,25 @@ const PLANTILLAS_METAS = [
     titulo: 'Conseguir trabajo estable',
     icono: '💼',
     color: 'blue',
-    metricaDefault: 'CV enviados',
-    metricasSugeridas: ['CV enviados', 'Postulaciones', 'Entrevistas realizadas'],
-    unidad: 'CV',
-    cantSem: 10,
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
+    cantSem: 5,
     resultadoFinal: 'Conseguir trabajo estable',
-    tmv: 'Enviar 1 CV por internet',
-    hitos: ['Armar CV base', 'Enviar 30 postulaciones', 'Practicar entrevistas'],
+    checkpoints: ['Armar CV', 'Enviar CVs', 'Ir a entrevistas', 'Que me acepten', 'Mantenerme 3 semanas'],
+    actividadesInicio: ['Revisar y actualizar mi CV', 'Buscar 5 ofertas laborales acordes', 'Preparar mi presentación breve'],
+    hitos: ['Armar CV base', 'Postularme activamente', 'Cerrar entrevistas'],
   },
   {
     key: 'gym',
     titulo: 'Entrenar en el Gym',
     icono: '💪',
     color: 'orange',
-    metricaDefault: 'Sesiones de gym',
-    metricasSugeridas: ['Sesiones de gym', 'Minutos activos'],
-    unidad: 'sesiones',
-    cantSem: 3,
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
+    cantSem: 4,
     resultadoFinal: 'Hábito firme de entrenamiento',
-    tmv: '10 minutos de movilidad en casa',
+    checkpoints: ['Elegir e inscribirme al gym', 'Armar rutina de 3 días', 'Completar 4 semanas seguidas', 'Subir carga o ritmo'],
+    actividadesInicio: ['Averiguar horarios del gimnasio', 'Preparar bolso y ropa', 'Hacer la primera sesión'],
     hitos: ['Inscribirme al gym', 'Ir 3×/semana', 'Rutina fija consolidada'],
   },
   {
@@ -72,38 +141,38 @@ const PLANTILLAS_METAS = [
     titulo: 'Mejorar mi Inglés',
     icono: '🗣️',
     color: 'purple',
-    metricaDefault: 'Sesiones de práctica',
-    metricasSugeridas: ['Sesiones de práctica', 'Minutos de listening'],
-    unidad: 'sesiones',
-    cantSem: 5,
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
+    cantSem: 4,
     resultadoFinal: 'Conversar con fluidez',
-    tmv: '5 minutos de audio o vocabulario',
-    hitos: ['Elegir recurso diario', '20 min diarios de escucha', 'Primera charla en inglés'],
+    checkpoints: ['Elegir método o profesor', 'Practicar escucha 2 semanas', 'Escribir y hablar en voz alta', 'Tener una charla real'],
+    actividadesInicio: ['Elegir un podcast o curso corto', 'Practicar 15 min de escucha', 'Anotar 10 frases útiles'],
+    hitos: ['Elegir recurso diario', 'Práctica constante', 'Primera charla en inglés'],
   },
   {
     key: 'pareja',
     titulo: 'Cuidar tiempo en pareja',
     icono: '❤️',
     color: 'pink',
-    metricaDefault: 'Citas o charlas sin pantallas',
-    metricasSugeridas: ['Citas o charlas sin pantallas', 'Planes semanales'],
-    unidad: 'encuentros',
-    cantSem: 2,
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
+    cantSem: 3,
     resultadoFinal: 'Vínculo más cercano',
-    tmv: '10 minutos de charla atenta',
+    checkpoints: ['Acordar noche semanal juntos', 'Planear una salida distinta', 'Sostener 4 semanas sin pantallas'],
+    actividadesInicio: ['Proponer un momento tranquilo esta semana', 'Dejar el celular aparte durante la cena', 'Planear el fin de semana'],
     hitos: ['Definir noche semanal', 'Planear salida distinta', 'Evaluar juntos el mes'],
   },
   {
     key: 'estudio',
-    titulo: 'Avanzar en estudio / carrera',
+    titulo: 'Avanzar en mi estudio',
     icono: '📚',
     color: 'teal',
-    metricaDefault: 'Bloques de estudio',
-    metricasSugeridas: ['Bloques de estudio', 'Temas resumidos'],
-    unidad: 'bloques',
-    cantSem: 6,
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
+    cantSem: 4,
     resultadoFinal: 'Rendir materias al día',
-    tmv: 'Leer 1 página o 10 min',
+    checkpoints: ['Ordenar programa y fechas', 'Resumir unidad 1 y 2', 'Resolver exámenes de práctica', 'Rendir el examen'],
+    actividadesInicio: ['Armar lista de temas pendientes', 'Estudiar el primer bloque de 45 min', 'Hacer resumen breve'],
     hitos: ['Ordenar programa', 'Primer parcial resuelto', 'Simulacro final'],
   },
   {
@@ -111,12 +180,12 @@ const PLANTILLAS_METAS = [
     titulo: 'Fondo de ahorro',
     icono: '💰',
     color: 'green',
-    metricaDefault: 'Aportes semanales',
-    metricasSugeridas: ['Aportes semanales', 'Días sin gastos extra'],
-    unidad: 'aportes',
-    cantSem: 1,
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
+    cantSem: 3,
     resultadoFinal: 'Colchón financiero trimestral',
-    tmv: 'Registrar gastos del día en 1 min',
+    checkpoints: ['Separar cuenta de ahorro', 'Definir monto fijo mensual', 'Completar 3 aportes seguidos'],
+    actividadesInicio: ['Revisar gastos fijos del mes', 'Abrir o separar cuenta de ahorro', 'Hacer el primer aporte'],
     hitos: ['Separar cuenta de ahorro', 'Primer mes en objetivo', 'Revisar presupuesto'],
   },
   {
@@ -124,17 +193,19 @@ const PLANTILLAS_METAS = [
     titulo: 'Planificar mudanza',
     icono: '📦',
     color: 'blue',
-    metricaDefault: 'Gestiones completadas',
-    metricasSugeridas: ['Visitas o búsquedas', 'Gestiones completadas'],
-    unidad: 'gestiones',
+    metricaDefault: 'Checkpoints cumplidos',
+    unidad: 'pasos',
     cantSem: 4,
     resultadoFinal: 'Mudarme tranquilo',
-    tmv: 'Guardar o revisar 1 publicación',
+    checkpoints: ['Definir presupuesto y zonas', 'Visitar 5 opciones', 'Cerrar contrato', 'Embajalar y mudarme'],
+    actividadesInicio: ['Definir presupuesto máximo mensual', 'Guardar 3 opciones posibles', 'Coordinar primera visita'],
     hitos: ['Definir presupuesto y zona', 'Visitar opciones', 'Cerrar contrato y cajas'],
   },
 ];
 
 let modoForzado = null; // null | 'asistente' | 'editor_ruta' | 'agenda_domingo' | 'cierre_trimestre'
+let editandoPlanExistente = false;
+let checkpointMetaIdx = 0;
 let rutaMetaIdActiva = null;
 let pasoEditandoId = null;
 let pasoDomingo = 1;
@@ -145,6 +216,29 @@ let mostrandoAnimCierre = false;
 let animCierreTexto = 'Semana cerrada';
 let animCierreSub = '';
 let dragMetaIdx = null;
+
+const SECCION_A_PASO = {
+  enfoque: 1,
+  horarios: 2,
+  metas: 3,
+  checkpoints: 4,
+  actividades: 5,
+};
+
+export function abrirEditorPlan(seccion = 'enfoque', metaId = null, ctx = null) {
+  modoForzado = 'asistente';
+  editandoPlanExistente = true;
+  const paso = SECCION_A_PASO[seccion] || 1;
+  if (ctx) {
+    const draft = construirDraftDesdeEstado(ctx);
+    draft.paso = paso;
+    if (metaId) {
+      const idx = draft.seleccionadas.findIndex((m) => m.metaId === metaId);
+      if (idx >= 0) checkpointMetaIdx = idx;
+    }
+    guardarDraftWizard(draft);
+  }
+}
 
 function sumarDiasISO(fechaStr, dias) {
   const d = new Date(`${fechaStr}T12:00:00`);
@@ -297,9 +391,12 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
   const pasosMeta = ctx.state.pasosRuta
     .filter((p) => !p.deleted && p.metaId === rutaMetaIdActiva)
     .sort((a, b) => {
+      if (a.tipo === 'checkpoint' && b.tipo === 'checkpoint') {
+        return (a.orden || 99) - (b.orden || 99);
+      }
       if (a.tipo === 'evento' && b.tipo !== 'evento') return 1;
       if (a.tipo !== 'evento' && b.tipo === 'evento') return -1;
-      return (a.semana || 99) - (b.semana || 99);
+      return (a.orden || a.semana || 99) - (b.orden || b.semana || 99);
     });
 
   const pasoEditando = pasoEditandoId ? pasosMeta.find((p) => p.id === pasoEditandoId) : null;
@@ -308,21 +405,21 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
   form.className = 'stack';
   form.innerHTML = `
     <div class="row-form" style="margin-top:8px;">
-      <select id="ruta-tipo" aria-label="Tipo de paso">
-        <option value="semanal">Paso semanal (S1–S12)</option>
-        <option value="evento">Evento (sin semana fija)</option>
+      <select id="ruta-tipo" aria-label="Tipo de checkpoint">
+        <option value="checkpoint">Checkpoint libre</option>
+        <option value="evento">Evento puntual</option>
+        <option value="semanal">Paso por semana</option>
       </select>
-      <input id="ruta-semana" type="number" min="1" max="12" value="12" aria-label="Semana 1 a 12" placeholder="Sem 1–12" />
+      <input id="ruta-semana" type="number" min="1" max="12" value="1" aria-label="Semana 1 a 12" placeholder="Sem 1–12" />
     </div>
-    <input id="ruta-titulo" type="text" aria-label="Título del paso" placeholder="Título (ej. 10 CV web o Entrevista)" />
+    <input id="ruta-titulo" type="text" aria-label="Título del checkpoint" placeholder="Título (ej. Armar CV o Enviar CVs)" />
     <div class="row-form" style="margin-top:0;">
       <input id="ruta-cantidad" type="number" min="1" value="1" aria-label="Cantidad objetivo" placeholder="Cantidad" />
-      <input id="ruta-unidad" type="text" aria-label="Unidad" placeholder="Unidad (ej. CV)" value="acciones" />
+      <input id="ruta-unidad" type="text" aria-label="Unidad" placeholder="Unidad (ej. pasos)" value="pasos" />
     </div>
-    <input id="ruta-variante" type="text" aria-label="Variante opcional" placeholder="Variante opcional (ej. presencial)" />
-    <input id="ruta-submetas" type="text" aria-label="Submetas separadas por coma" placeholder="Submetas máx. 5 (separadas por coma)" />
+    <input id="ruta-submetas" type="text" aria-label="Subpasos separados por coma" placeholder="Subpasos opcionales máx. 5 (separados por coma)" />
     <div class="actions">
-      <button class="primary" type="submit">${pasoEditando ? 'Actualizar paso' : 'Agregar paso (en reversa)'}</button>
+      <button class="primary" type="submit">${pasoEditando ? 'Actualizar checkpoint' : 'Agregar checkpoint'}</button>
       ${pasoEditando ? '<button id="btn-cancel-paso" class="secondary" type="button">Cancelar</button>' : ''}
     </div>
     <div id="ruta-msg" class="msg"></div>
@@ -335,22 +432,20 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
   const titEl = form.querySelector('#ruta-titulo');
   const cantEl = form.querySelector('#ruta-cantidad');
   const uniEl = form.querySelector('#ruta-unidad');
-  const varEl = form.querySelector('#ruta-variante');
   const subEl = form.querySelector('#ruta-submetas');
   const msgEl = form.querySelector('#ruta-msg');
 
   if (pasoEditando) {
-    tipoEl.value = pasoEditando.tipo || 'semanal';
+    tipoEl.value = pasoEditando.tipo || 'checkpoint';
     semEl.value = String(pasoEditando.semana || 1);
     titEl.value = pasoEditando.titulo;
     cantEl.value = String(pasoEditando.cantidadObjetivo || 1);
-    uniEl.value = pasoEditando.unidad || 'acciones';
-    varEl.value = pasoEditando.variante || '';
+    uniEl.value = pasoEditando.unidad || 'pasos';
     subEl.value = (pasoEditando.submetas || []).map((s) => s.titulo).join(', ');
   }
 
   const syncTipo = () => {
-    semEl.classList.toggle('hidden', tipoEl.value === 'evento');
+    semEl.classList.toggle('hidden', tipoEl.value !== 'semanal');
   };
   tipoEl.addEventListener('change', syncTipo);
   syncTipo();
@@ -376,12 +471,12 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
       id: pasoEditando?.id,
       metaId: rutaMetaIdActiva,
       tipo: tipoEl.value,
-      semana: tipoEl.value === 'evento' ? null : semEl.value,
+      semana: tipoEl.value === 'semanal' ? semEl.value : null,
+      orden: pasoEditando?.orden || null,
       origenSemana: pasoEditando?.origenSemana || null,
       titulo: titEl.value,
       cantidadObjetivo: cantEl.value,
       unidad: uniEl.value,
-      variante: varEl.value || null,
       submetas,
       estado: pasoEditando?.estado || 'pendiente',
     });
@@ -393,28 +488,30 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
     ctx.guardarEnColeccion('pasosRuta', r.paso);
   });
 
-  // Listado de pasos existentes
+  // Listado de checkpoints existentes
   const lista = document.createElement('div');
   lista.className = 'cards-stack';
   lista.style.marginTop = '16px';
   if (pasosMeta.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'muted';
-    empty.textContent = 'Sin pasos cargados en esta ruta. Empieza desde la semana 12 hacia atrás.';
+    empty.textContent = 'Sin checkpoints cargados todavía.';
     lista.appendChild(empty);
   } else {
-    for (const p of pasosMeta) {
+    pasosMeta.forEach((p, idxP) => {
       const row = document.createElement('div');
       row.className = 'row-card';
       const title = document.createElement('div');
       title.className = 'item-title';
-      title.textContent = p.tipo === 'evento'
-        ? `⚡ ${p.titulo} (${p.cantidadObjetivo} ${p.unidad})`
-        : `S${p.semana} · ${p.titulo} (${p.cantidadObjetivo} ${p.unidad})`;
+      title.textContent = p.tipo === 'checkpoint'
+        ? `${p.orden || idxP + 1}. ${p.titulo}`
+        : p.tipo === 'evento'
+        ? `${p.titulo} (${p.cantidadObjetivo} ${p.unidad})`
+        : `Semana ${p.semana} · ${p.titulo}`;
       const sub = document.createElement('div');
       sub.className = 'muted';
       const subTxt = (p.submetas || []).map((s) => s.titulo).join(' · ');
-      sub.textContent = [p.variante ? `Variante: ${p.variante}` : '', subTxt ? `Submetas: ${subTxt}` : ''].filter(Boolean).join(' | ');
+      sub.textContent = subTxt || '';
 
       const actions = document.createElement('div');
       actions.className = 'actions';
@@ -424,7 +521,7 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
           ctx.render();
         })
       );
-      if (p.tipo !== 'evento') {
+      if (p.tipo === 'semanal') {
         actions.append(
           ctx.crearBotonSimple('Mover +1 sem', () => {
             const mv = moverPaso({
@@ -451,7 +548,7 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
       if (sub.textContent) row.append(sub);
       row.append(actions);
       lista.appendChild(row);
-    }
+    });
   }
   card.appendChild(lista);
   root.appendChild(card);
@@ -459,36 +556,28 @@ export function renderEditorRuta(root, ctx, metaInicialId = null, onVolver = nul
 
 function crearBorradorInicial() {
   const inicio = trimestreDetallable(new Date());
-  const mBase = PLANTILLAS_METAS.slice(0, 4).map((p, idx) => ({
+  const mBase = PLANTILLAS_METAS.slice(0, 4).map((p) => ({
     key: p.key,
     titulo: p.titulo,
-    icono: p.icono,
     color: p.color,
     metricaNombre: p.metricaDefault,
     unidad: p.unidad,
-    cantSem: p.cantSem,
     resultadoFinal: p.resultadoFinal,
-    eslabon: idx === 0 ? '' : 'facilita el siguiente paso',
+    checkpoints: [...p.checkpoints],
     hitos: [...p.hitos],
   }));
+  const firstTpl = PLANTILLAS_METAS[0];
   return {
     anio: inicio.anio,
     inicio,
     paso: 1,
-    mision: 'Progresar y volverme responsable',
-    evaluacionAreas: { trabajo: 5, salud: 5, relaciones: 5 },
+    mision: 'Avanzar con foco y tranquilidad',
+    evaluacionAreas: { trabajo: 6, salud: 6, relaciones: 7, crecimiento: 6, finanzas: 5 },
+    timeBlocks: TIMEBLOCKS_DEFAULT.map((b) => ({ ...b })),
     seleccionadas: mBase,
-    inicioRuta: 5,
-    incrementoRuta: 5,
-    semanaVariante: 4,
-    semanaPreparacion: 'Armar CV base',
-    eventoTitulo: 'Entrevista',
-    eventoSubmetas: ['Aprender algo de la empresa', 'Explicar un proyecto', 'Defender un punto', 'Probar otra actitud'],
-    pasosPreview: null,
-    tmvQ1: 'Enviar 1 CV por internet',
-    identidadQ1: '',
-    woopQ1: { obstaculo: '', planSiEntonces: '' },
-    avisoMetricaMostrado: false,
+    actividadesSemana: [...firstTpl.actividadesInicio],
+    habitosElegidos: ['agua'],
+    habitosCustom: [],
     esDemo: false,
   };
 }
@@ -496,40 +585,88 @@ function crearBorradorInicial() {
 function crearBorradorEjemplo() {
   const inicio = trimestreDetallable(new Date());
   const defs = ['trabajo', 'gym', 'ingles', 'pareja'].map((k) => PLANTILLAS_METAS.find((p) => p.key === k));
-  const eslabones = ['', 'pago el gym', 'con lo que sobra', 'mientras estudio inglés'];
   return {
     anio: inicio.anio,
     inicio,
     paso: 1,
-    mision: 'Progresar y volverme responsable',
-    evaluacionAreas: { trabajo: 5, salud: 5, relaciones: 5, crecimiento: 5 },
-    seleccionadas: defs.map((p, idx) => ({
+    mision: 'Construir estabilidad y cuidar mi salud',
+    evaluacionAreas: { trabajo: 5, salud: 6, relaciones: 7, crecimiento: 6, finanzas: 5 },
+    timeBlocks: TIMEBLOCKS_DEFAULT.map((b) => ({ ...b })),
+    seleccionadas: defs.map((p) => ({
       key: p.key,
       titulo: p.titulo,
-      icono: p.icono,
       color: p.color,
       metricaNombre: p.metricaDefault,
       unidad: p.unidad,
-      cantSem: p.cantSem,
       resultadoFinal: p.resultadoFinal,
-      eslabon: eslabones[idx] || '',
+      checkpoints: [...p.checkpoints],
       hitos: [...p.hitos],
     })),
-    inicioRuta: 5,
-    incrementoRuta: 5,
-    semanaVariante: 4,
-    semanaPreparacion: 'Armar CV base',
-    eventoTitulo: 'Entrevista',
-    eventoSubmetas: ['Aprender algo de la empresa', 'Explicar un proyecto', 'Defender un punto', 'Probar otra actitud'],
-    pasosPreview: null,
-    tmvQ1: 'Enviar 1 CV por internet',
-    identidadQ1: 'Una persona constante que avanza cada semana',
-    woopQ1: {
-      obstaculo: 'Llego cansado a la tarde',
-      planSiEntonces: 'Si llego cansado, entonces hago mi mínimo de 1 CV antes de descansar',
-    },
-    avisoMetricaMostrado: false,
+    actividadesSemana: ['Actualizar mi CV base', 'Enviar 3 postulaciones claras', 'Preparar una presentación breve'],
+    habitosElegidos: ['agua', 'caminar'],
+    habitosCustom: [],
     esDemo: true,
+  };
+}
+
+function construirDraftDesdeEstado(ctx) {
+  const base = crearBorradorInicial();
+  const plan = obtenerPlanActual(ctx.state);
+  const inicio = plan?.inicio || trimestreDetallable(new Date());
+  const slots = trimestresConsecutivos(inicio);
+  const metasActivas = ctx.state.metas.filter((m) => !m.deleted && m.activa !== false);
+  const seleccionadas = [];
+
+  for (const slot of slots) {
+    const m = metasActivas.find(
+      (x) => (x.trimestre || inferirTrimestre(x.fechaFin)) === slot.trimestre && Number(x.anio || slot.anio) === slot.anio
+    ) || metasActivas.find((x) => (x.trimestre || inferirTrimestre(x.fechaFin)) === slot.trimestre);
+    if (!m) continue;
+    const tpl = PLANTILLAS_METAS.find((p) => p.titulo.toLowerCase() === String(m.titulo || '').toLowerCase());
+    const pasosM = ctx.state.pasosRuta
+      .filter((p) => !p.deleted && p.metaId === m.id && p.estado !== 'movido')
+      .sort((a, b) => (a.orden || a.semana || 99) - (b.orden || b.semana || 99));
+    seleccionadas.push({
+      metaId: m.id,
+      key: tpl?.key || `saved_${m.id}`,
+      titulo: m.titulo,
+      color: m.color || tpl?.color || 'blue',
+      metricaNombre: m.metricaNombre || 'Checkpoints cumplidos',
+      unidad: 'pasos',
+      resultadoFinal: m.resultadoFinal || m.titulo,
+      checkpoints: pasosM.length > 0 ? pasosM.map((p) => p.titulo) : [...(tpl?.checkpoints || ['Primer paso', 'Avance medio', 'Cierre'])],
+      hitos: Array.isArray(m.hitos) && m.hitos.length > 0 ? m.hitos.map((h) => h.titulo) : [...(tpl?.hitos || [])],
+    });
+  }
+
+  const hoyISO = ctx.hoy();
+  const tareasHoy = obtenerTareasActivas(
+    ctx.state.tareas.filter((t) => !t.deleted && t.fecha === hoyISO)
+  ).slice(0, MAX_TAREAS_DIARIAS);
+  const habitosReales = ctx.state.habitos.filter(
+    (h) => !h.deleted && !esHabitoCopiaDeMeta(h, metasActivas)
+  );
+  const elegidos = [];
+  const custom = [];
+  for (const h of habitosReales) {
+    const match = HABITOS_REALES_SUGERIDOS.find((s) => s.nombre.toLowerCase() === h.nombre.toLowerCase());
+    if (match) elegidos.push(match.key);
+    else custom.push(h);
+  }
+
+  return {
+    ...base,
+    anio: plan?.anio || inicio.anio,
+    inicio,
+    mision: plan?.mision || base.mision,
+    evaluacionAreas: plan?.evaluacionAreas || base.evaluacionAreas,
+    timeBlocks: Array.isArray(plan?.timeBlocks) && plan.timeBlocks.length > 0
+      ? plan.timeBlocks.map((b) => ({ ...b }))
+      : base.timeBlocks,
+    seleccionadas: seleccionadas.length > 0 ? seleccionadas : base.seleccionadas,
+    actividadesSemana: tareasHoy.length > 0 ? tareasHoy.map((t) => t.titulo) : base.actividadesSemana,
+    habitosElegidos: elegidos,
+    habitosCustom: custom,
   };
 }
 
@@ -551,11 +688,12 @@ function guardarDraftWizard(draft, ctx = null) {
   }
   if (ctx) {
     const planExistente = obtenerPlanActual(ctx.state);
-    if (!draft.esDemo && planExistente) {
+    if (!draft.esDemo && planExistente && !editandoPlanExistente) {
       ctx.state.planesAnuales = ctx.mergeLWWLocal(ctx.state.planesAnuales, [{
         ...planExistente,
         mision: draft.mision || planExistente.mision,
         evaluacionAreas: draft.evaluacionAreas,
+        timeBlocks: draft.timeBlocks,
         armando: true,
         pasoAsistente: draft.paso,
         updatedAt: Date.now(),
@@ -567,19 +705,20 @@ function guardarDraftWizard(draft, ctx = null) {
 
 function renderAsistente(root, ctx) {
   const draft = cargarDraftWizard();
-  const paso = Math.min(4, Math.max(1, Number(draft.paso) || 1));
+  const paso = Math.min(5, Math.max(1, Number(draft.paso) || 1));
 
   const screen = document.createElement('div');
   screen.className = 'wizard-screen view-slide-left';
 
   const topRow = document.createElement('div');
   topRow.className = 'wizard-top';
-  topRow.appendChild(crearStepper(paso, 4));
+  topRow.appendChild(crearStepper(paso, 5));
   topRow.appendChild(
-    ctx.crearBotonSimple('Salir', () => {
-      guardarDraftWizard(draft, ctx);
+    ctx.crearBotonSimple(editandoPlanExistente ? 'Volver' : 'Salir', () => {
+      const eraEdicion = editandoPlanExistente;
+      editandoPlanExistente = false;
       modoForzado = null;
-      ctx.mostrarVista('hoy');
+      ctx.mostrarVista(eraEdicion ? 'plan' : 'hoy');
     })
   );
   screen.appendChild(topRow);
@@ -599,38 +738,77 @@ function renderAsistente(root, ctx) {
   const footer = document.createElement('div');
   footer.className = 'wizard-footer';
 
-  const finalizarIntro = () => {
+  let guardandoIntro = false;
+  const finalizarIntro = async () => {
+    if (guardandoIntro) return;
+    msg.textContent = '';
+
+    const tbCheck = validarTimeBlocks(draft.timeBlocks || []);
+    if (!tbCheck.ok) {
+      msg.textContent = tbCheck.error;
+      return;
+    }
+
+    guardandoIntro = true;
     const now = Date.now();
     const inicioCiclo = draft.inicio || trimestreDetallable(new Date());
     const slots = trimestresConsecutivos(inicioCiclo);
-    const planId = `plan_${inicioCiclo.anio}`;
+    const planExistente = obtenerPlanActual(ctx.state);
+    const planId = planExistente?.id || `plan_${inicioCiclo.anio}`;
+
     const planObj = {
       id: planId,
       anio: inicioCiclo.anio,
       inicio: inicioCiclo,
-      creadoEn: now,
-      mision: draft.mision || 'Mi plan anual',
-      areas: Object.keys(draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 }),
-      evaluacionAreas: draft.evaluacionAreas || { trabajo: 5, salud: 5, relaciones: 5 },
+      creadoEn: planExistente?.creadoEn || now,
+      mision: (draft.mision || '').trim() || 'Avanzar con foco y tranquilidad',
+      areas: Object.keys(draft.evaluacionAreas || { trabajo: 6, salud: 6, relaciones: 7 }),
+      evaluacionAreas: draft.evaluacionAreas || { trabajo: 6, salud: 6, relaciones: 7 },
+      timeBlocks: tbCheck.timeBlocks,
       armando: false,
-      pasoAsistente: 4,
+      pasoAsistente: 5,
       updatedAt: now,
       deleted: false,
     };
     ctx.state.planesAnuales = ctx.mergeLWWLocal(ctx.state.planesAnuales, [planObj]);
     ctx.state.pendientes.planesAnuales[planObj.id] = planObj;
 
+    // Archivar metas y pasos previos de los mismos slots para evitar duplicados al editar
+    const prevMetasSlot = ctx.state.metas.filter(
+      (m) =>
+        !m.deleted &&
+        slots.some((s) => (m.trimestre || inferirTrimestre(m.fechaFin)) === s.trimestre && Number(m.anio || inicioCiclo.anio) === s.anio)
+    );
+    const prevCheckpointsMap = new Map();
+    for (const p of ctx.state.pasosRuta) {
+      if (!p.deleted) prevCheckpointsMap.set(`${p.metaId}::${p.titulo.trim().toLowerCase()}`, p);
+    }
+
+    if (prevMetasSlot.length > 0) {
+      const borradasM = prevMetasSlot.map((m) => ({ ...m, activa: false, deleted: true, updatedAt: now }));
+      ctx.state.metas = ctx.mergeLWWLocal(ctx.state.metas, borradasM);
+      for (const bm of borradasM) ctx.state.pendientes.metas[bm.id] = bm;
+      const prevIds = new Set(prevMetasSlot.map((m) => m.id));
+      const borradosP = ctx.state.pasosRuta
+        .filter((p) => !p.deleted && prevIds.has(p.metaId))
+        .map((p) => ({ ...p, deleted: true, updatedAt: now }));
+      if (borradosP.length > 0) {
+        ctx.state.pasosRuta = ctx.mergeLWWLocal(ctx.state.pasosRuta, borradosP);
+        for (const bp of borradosP) ctx.state.pendientes.pasosRuta[bp.id] = bp;
+      }
+    }
+
     const metasNuevas = [];
     const pasosNuevos = [];
     const acumMetas = [];
     draft.seleccionadas.forEach((m, idx) => {
       const slot = slots[idx] || { anio: inicioCiclo.anio, trimestre: idx + 1, fechaFin: finTrimestreISO(inicioCiclo.anio, idx + 1) };
-      const cantSem = Math.max(1, Number(m.cantSem) || 10);
-      const cantObjetivo = idx === 0 ? cantSem * 12 : Math.max(1, (m.hitos || []).filter(Boolean).length || 3);
+      const listaCk = (m.checkpoints || []).map((c) => String(c || '').trim()).filter(Boolean);
+      const cantObjetivo = Math.max(1, listaCk.length || (m.hitos || []).filter(Boolean).length || 3);
       const rM = validarMeta12S(acumMetas, {
-        id: `meta_${slot.anio}_q${slot.trimestre}_${now}`,
+        id: m.metaId || `meta_${slot.anio}_q${slot.trimestre}_${now}`,
         titulo: m.titulo,
-        metricaNombre: m.metricaNombre || 'acciones',
+        metricaNombre: m.metricaNombre || 'Checkpoints cumplidos',
         valorActual: 0,
         valorObjetivo: cantObjetivo,
         fechaFin: slot.fechaFin,
@@ -638,7 +816,7 @@ function renderAsistente(root, ctx) {
         trimestre: slot.trimestre,
         metaAnualId: planId,
         resultadoFinal: m.resultadoFinal || m.titulo,
-        hitos: (m.hitos || []).filter(Boolean).slice(0, 3).map((h) => ({ titulo: h, completado: false })),
+        hitos: (m.hitos || listaCk).filter(Boolean).slice(0, 3).map((h) => ({ titulo: h, completado: false })),
         color: m.color || null,
         icono: m.icono || null,
         eslabon: m.eslabon || '',
@@ -648,56 +826,27 @@ function renderAsistente(root, ctx) {
       });
       if (rM.ok) {
         acumMetas.push(rM.meta);
-        const syncM = { ...rM.meta, updatedAt: now, deleted: false };
+        const syncM = { ...rM.meta, updatedAt: now + idx + 1, deleted: false };
         metasNuevas.push(syncM);
-        if (idx === 0) {
-          const tpl = PLANTILLAS_METAS.find((p) => p.key === m.key);
-          const topeRealista = cantSem;
-          const iniRealista = Math.max(1, Math.round(topeRealista * 0.6));
-          const incRealista = Math.max(1, Math.round(topeRealista * 0.2));
-          const gen = generarRuta({
+
+        let baseP = [];
+        listaCk.forEach((ckTitulo, ordIdx) => {
+          const prevMatch = m.metaId ? prevCheckpointsMap.get(`${m.metaId}::${ckTitulo.toLowerCase()}`) : null;
+          const rP = validarPasoRuta(baseP, {
+            id: prevMatch?.id || `${syncM.id}_ck_${ordIdx + 1}`,
             metaId: syncM.id,
-            unidad: m.unidad || tpl?.unidad || 'acciones',
-            inicio: iniRealista,
-            incremento: incRealista,
-            tope: topeRealista,
-            semanaPreparacion: m.key === 'trabajo' ? 'Armar CV base' : null,
-            eventos: [],
+            tipo: 'checkpoint',
+            orden: ordIdx + 1,
+            titulo: ckTitulo,
+            cantidadObjetivo: 1,
+            unidad: 'pasos',
+            estado: prevMatch?.estado === 'hecho' ? 'hecho' : 'pendiente',
           });
-          let baseP = [];
-          if (gen.ok) {
-            for (const rawP of gen.pasos) {
-              const rP = validarPasoRuta(baseP, {
-                ...rawP,
-                id: `${syncM.id}_s${rawP.semana}`,
-                metaId: syncM.id,
-              });
-              if (rP.ok) {
-                baseP.push(rP.paso);
-                pasosNuevos.push({ ...rP.paso, updatedAt: now, deleted: false });
-              }
-            }
+          if (rP.ok) {
+            baseP.push(rP.paso);
+            pasosNuevos.push({ ...rP.paso, updatedAt: now + ordIdx + 1, deleted: false });
           }
-          if (m.key === 'trabajo') {
-            const rEv = validarPasoRuta(baseP, {
-              id: `${syncM.id}_ev_entrevista`,
-              metaId: syncM.id,
-              tipo: 'evento',
-              titulo: 'Entrevista',
-              cantidadObjetivo: 2,
-              unidad: 'eventos',
-              submetas: [
-                { titulo: 'Aprender sobre la empresa', hecha: false },
-                { titulo: 'Explicar un proyecto', hecha: false },
-                { titulo: 'Defender un punto', hecha: false },
-                { titulo: 'Probar otra actitud', hecha: false },
-              ],
-            });
-            if (rEv.ok) {
-              pasosNuevos.push({ ...rEv.paso, updatedAt: now, deleted: false });
-            }
-          }
-        }
+        });
       }
     });
 
@@ -710,73 +859,295 @@ function renderAsistente(root, ctx) {
       for (const p of pasosNuevos) ctx.state.pendientes.pasosRuta[p.id] = p;
     }
 
-    if (draft.tmvQ1 && metasNuevas[0]) {
-      const norm = metasNuevas[0].titulo.trim().toLowerCase();
-      const yaExiste = ctx.state.habitos.some(
-        (h) => !h.deleted && h.nombre.trim().toLowerCase() === norm
-      );
-      if (!yaExiste) {
-        const rHab = crearHabito({
-          nombre: metasNuevas[0].titulo,
-          habitoPrevio: 'Preparar mi espacio la noche anterior',
-          disparadorRutina: 'termino mi desayuno',
-          accion: draft.tmvQ1,
-          versionMinima: draft.tmvQ1,
-          metaId: metasNuevas[0].id,
+    // Actividades iniciales de la semana (hoy, máx. 3 según RN001)
+    const hoyISO = ctx.hoy();
+    const actsLimpias = (draft.actividadesSemana || []).map((a) => String(a || '').trim()).filter(Boolean).slice(0, MAX_TAREAS_DIARIAS);
+    const tareasHoyActuales = obtenerTareasActivas(ctx.state.tareas.filter((t) => !t.deleted && t.fecha === hoyISO));
+    if (actsLimpias.length > 0 && (!editandoPlanExistente || tareasHoyActuales.length === 0)) {
+      let baseT = [...tareasHoyActuales];
+      const nuevasT = [];
+      actsLimpias.forEach((tit, i) => {
+        if (baseT.some((t) => t.titulo.trim().toLowerCase() === tit.toLowerCase())) return;
+        const rt = agregarTareaDiaria(baseT, {
+          titulo: tit,
+          metaId: metasNuevas[0]?.id || null,
+          esHighlight: i === 0 && !baseT.some((x) => x.esHighlight),
         });
-        if (rHab.ok) {
-          const hSync = { ...rHab.habito, updatedAt: now, deleted: false };
-          delete hSync.estadoHoy;
-          ctx.state.habitos = ctx.mergeLWWLocal(ctx.state.habitos, [hSync]);
-          ctx.state.pendientes.habitos[hSync.id] = hSync;
+        if (rt.ok) {
+          const tSync = { ...rt.tarea, fecha: hoyISO, updatedAt: now + i + 1, deleted: false };
+          baseT.push(tSync);
+          nuevasT.push(tSync);
         }
+      });
+      if (nuevasT.length > 0) {
+        ctx.state.tareas = ctx.mergeLWWLocal(ctx.state.tareas, nuevasT);
+        for (const t of nuevasT) ctx.state.pendientes.tareas[t.id] = t;
       }
     }
 
+    // Hábitos diarios reales opcionales — NUNCA se crea una MetaTrimestral como hábito (17.3 / 18.3)
+    const metasActivasTodas = ctx.state.metas.filter((m) => !m.deleted && m.activa !== false);
+    const habitosNuevos = [];
+    for (const key of draft.habitosElegidos || []) {
+      const sug = HABITOS_REALES_SUGERIDOS.find((h) => h.key === key);
+      if (!sug) continue;
+      const yaExiste = ctx.state.habitos.some((h) => !h.deleted && h.nombre.trim().toLowerCase() === sug.nombre.toLowerCase());
+      if (yaExiste) continue;
+      const rh = crearHabito({
+        nombre: sug.nombre,
+        habitoPrevio: sug.habitoPrevio,
+        disparadorRutina: sug.disparadorRutina,
+        accion: sug.accion,
+        versionMinima: sug.versionMinima,
+      });
+      if (rh.ok && !esHabitoCopiaDeMeta(rh.habito, metasActivasTodas)) {
+        const hs = { ...rh.habito, updatedAt: now, deleted: false };
+        delete hs.estadoHoy;
+        habitosNuevos.push(hs);
+      }
+    }
+    for (const ch of draft.habitosCustom || []) {
+      if (!ch || !ch.nombre) continue;
+      const yaExiste = ctx.state.habitos.some((h) => !h.deleted && h.nombre.trim().toLowerCase() === ch.nombre.trim().toLowerCase());
+      if (yaExiste || esHabitoCopiaDeMeta(ch, metasActivasTodas)) continue;
+      const rh = crearHabito(ch);
+      if (rh.ok) {
+        const hs = { ...rh.habito, updatedAt: now, deleted: false };
+        delete hs.estadoHoy;
+        habitosNuevos.push(hs);
+      }
+    }
+    if (habitosNuevos.length > 0) {
+      ctx.state.habitos = ctx.mergeLWWLocal(ctx.state.habitos, habitosNuevos);
+      for (const h of habitosNuevos) ctx.state.pendientes.habitos[h.id] = h;
+    }
+
+    const eraEdicion = editandoPlanExistente;
+    editandoPlanExistente = false;
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     modoForzado = null;
     ctx.guardarEstado();
-    ctx.sincronizar();
-    if (!esMovimientoReducido()) {
+    await ctx.sincronizar();
+    if (!eraEdicion && !esMovimientoReducido()) {
       mostrarCelebracionLottie({
         nombre: 'fin-anio',
-        titulo: '¡Tu año está listo!',
-        subtitulo: 'Ya sabés qué hacer hoy.',
+        titulo: '¡Tu plan está listo!',
+        subtitulo: 'Ya podés arrancar hoy.',
       });
     }
-    ctx.mostrarVista('hoy');
+    ctx.mostrarVista(eraEdicion ? 'plan' : 'hoy');
   };
 
   if (paso === 1) {
+    const ENFOQUES = [
+      'Avanzar con foco y tranquilidad',
+      'Construir estabilidad y cuidar mi salud',
+      'Crecer profesionalmente sin descuidar mi vida',
+    ];
     body.innerHTML = `
       <div class="wizard-header">
-        <h2>Elegí tus 4 metas</h2>
-        <div class="muted">Una por trimestre. Tocá para elegir.</div>
+        <h2>Tu enfoque del año</h2>
+        <div class="muted">Opcional: elegí o escribí una frase guía y puntuá tus áreas.</div>
+      </div>
+      <label class="field">
+        <span class="field-label">Frase del año</span>
+        <input id="wiz-mision" type="text" maxlength="120" value="${draft.mision || ''}" placeholder="Ej. Avanzar con foco y tranquilidad" />
+      </label>
+    `;
+    const inpMis = body.querySelector('#wiz-mision');
+    inpMis.addEventListener('input', () => {
+      draft.mision = inpMis.value;
+      guardarDraftWizard(draft);
+    });
+
+    const chips = document.createElement('div');
+    chips.className = 'chips-grid';
+    for (const fr of ENFOQUES) {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.className = `chip-btn ${draft.mision === fr ? 'selected' : ''}`;
+      c.textContent = fr;
+      c.addEventListener('click', () => {
+        draft.mision = fr;
+        guardarDraftWizard(draft);
+        ctx.render();
+      });
+      chips.appendChild(c);
+    }
+
+    const areasTitle = document.createElement('div');
+    areasTitle.className = 'section-label';
+    areasTitle.style.marginTop = '12px';
+    areasTitle.textContent = 'Áreas de vida (1 al 10)';
+
+    const areasBox = document.createElement('div');
+    areasBox.className = 'stack';
+    for (const a of AREAS_BASE) {
+      const val = Number(draft.evaluacionAreas?.[a.key] || 6);
+      const row = document.createElement('div');
+      row.className = 'tb-editor-row';
+      row.innerHTML = `
+        <div class="section-head" style="margin-bottom:0;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="row-icon" style="color:var(--accent);">${a.icon}</span>
+            <span class="item-title">${a.label}</span>
+          </div>
+          <span class="pill" data-val>${val}/10</span>
+        </div>
+        <input type="range" min="1" max="10" value="${val}" aria-label="${a.label} del 1 al 10" />
+      `;
+      const rng = row.querySelector('input[type="range"]');
+      const pillVal = row.querySelector('[data-val]');
+      rng.addEventListener('input', () => {
+        draft.evaluacionAreas = { ...(draft.evaluacionAreas || {}), [a.key]: Number(rng.value) };
+        pillVal.textContent = `${rng.value}/10`;
+        guardarDraftWizard(draft);
+      });
+      areasBox.appendChild(row);
+    }
+
+    const demoBtn = document.createElement('button');
+    demoBtn.type = 'button';
+    demoBtn.className = 'link-discreto';
+    demoBtn.textContent = 'Cargar ejemplo';
+    demoBtn.addEventListener('click', () => {
+      const ej = crearBorradorEjemplo();
+      ej.paso = 2;
+      guardarDraftWizard(ej);
+      ctx.render();
+    });
+
+    body.append(chips, areasTitle, areasBox, demoBtn, msg);
+    footer.append(ctx.crearBotonSimple('Continuar', () => avanzar(2), 'primary pill-cta'));
+  } else if (paso === 2) {
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Tus horarios y bloques de foco</h2>
+        <div class="muted">En esos horarios la pantalla Hoy activa tu temporizador automáticamente.</div>
+      </div>
+    `;
+    const list = document.createElement('div');
+    list.className = 'stack';
+
+    const PRESETS_DIAS = [
+      { lbl: 'Lun a Vie', dias: [1, 2, 3, 4, 5] },
+      { lbl: 'Todos los días', dias: [1, 2, 3, 4, 5, 6, 7] },
+      { lbl: 'Sáb y Dom', dias: [6, 7] },
+    ];
+
+    (draft.timeBlocks || []).forEach((tb, idxTb) => {
+      const editable = esTimeBlockEditable(tb, new Date());
+      const box = document.createElement('div');
+      box.className = 'tb-editor-row';
+      box.innerHTML = `
+        <div class="section-head" style="margin-bottom:0;">
+          <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
+            <span class="row-icon" style="color:var(--accent);">${ICON_CLOCK}</span>
+            <input type="text" value="${tb.titulo}" aria-label="Nombre del bloque horario" ${editable ? '' : 'disabled'} />
+          </div>
+          ${!editable ? '<span class="pill acc">En curso ahora</span>' : ''}
+        </div>
+        <div class="row-form" style="margin-top:0;">
+          <label class="field" style="flex:1;"><span class="muted">Inicio</span><input type="time" value="${tb.horaInicio}" ${editable ? '' : 'disabled'} /></label>
+          <label class="field" style="flex:1;"><span class="muted">Fin</span><input type="time" value="${tb.horaFin}" ${editable ? '' : 'disabled'} /></label>
+        </div>
+      `;
+      const [inpTit, inpIni, inpFin] = box.querySelectorAll('input');
+      inpTit.addEventListener('input', () => {
+        tb.titulo = inpTit.value;
+        guardarDraftWizard(draft);
+      });
+      inpIni.addEventListener('change', () => {
+        tb.horaInicio = inpIni.value;
+        guardarDraftWizard(draft);
+      });
+      inpFin.addEventListener('change', () => {
+        tb.horaFin = inpFin.value;
+        guardarDraftWizard(draft);
+      });
+
+      const diasChips = document.createElement('div');
+      diasChips.className = 'chips-grid';
+      const diasTxt = JSON.stringify([...(tb.diasSemana || [])].sort((a, z) => a - z));
+      for (const pr of PRESETS_DIAS) {
+        const bD = document.createElement('button');
+        bD.type = 'button';
+        bD.disabled = !editable;
+        bD.className = `chip-btn ${diasTxt === JSON.stringify(pr.dias) ? 'selected' : ''}`;
+        bD.textContent = pr.lbl;
+        bD.addEventListener('click', () => {
+          tb.diasSemana = [...pr.dias];
+          guardarDraftWizard(draft);
+          ctx.render();
+        });
+        diasChips.appendChild(bD);
+      }
+      box.appendChild(diasChips);
+
+      if (editable && draft.timeBlocks.length > 1) {
+        const btnDel = ctx.crearBotonSimple('Quitar bloque', () => {
+          draft.timeBlocks.splice(idxTb, 1);
+          guardarDraftWizard(draft);
+          ctx.render();
+        });
+        box.appendChild(btnDel);
+      }
+      list.appendChild(box);
+    });
+
+    const addTbBtn = ctx.crearBotonSimple('+ Agregar bloque horario', () => {
+      draft.timeBlocks.push({
+        id: `tb_${Date.now()}`,
+        titulo: 'Bloque personal',
+        diasSemana: [1, 2, 3, 4, 5],
+        horaInicio: '18:00',
+        horaFin: '19:30',
+        duracionPomodoroMin: 25,
+      });
+      guardarDraftWizard(draft);
+      ctx.render();
+    }, 'secondary');
+
+    body.append(list, addTbBtn, msg);
+    footer.append(
+      ctx.crearBotonSimple('Atrás', () => avanzar(1), 'pill-cta'),
+      ctx.crearBotonSimple('Continuar', () => {
+        const chk = validarTimeBlocks(draft.timeBlocks || []);
+        if (!chk.ok) {
+          msg.textContent = chk.error;
+          return;
+        }
+        avanzar(3);
+      }, 'primary pill-cta')
+    );
+  } else if (paso === 3) {
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Tus 4 metas del año</h2>
+        <div class="muted">Una por trimestre. Tocá para elegir y ordená cuál va primero.</div>
       </div>
     `;
     const list = document.createElement('div');
     list.className = 'stack';
     for (const p of PLANTILLAS_METAS) {
-      const sel = draft.seleccionadas.some((x) => x.key === p.key);
+      const sel = draft.seleccionadas.some((x) => x.key === p.key || x.titulo.toLowerCase() === p.titulo.toLowerCase());
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `goal-card-btn full ${sel ? `selected goal-border-${p.color}` : ''}`;
-      b.innerHTML = `<span class="goal-badge goal-${p.color}">${p.icono}</span><span class="item-title">${p.titulo}</span>`;
+      b.className = `goal-card-btn full ${sel ? 'selected' : ''}`;
+      b.innerHTML = `<span class="svg-circle-badge" style="width:36px;height:36px;background:${COLOR_META_BG15[p.color]};color:${COLOR_META_CSS[p.color]};">${iconoMetaSVG(p)}</span><span class="item-title">${p.titulo}</span>`;
       b.addEventListener('click', () => {
         if (sel) {
-          draft.seleccionadas = draft.seleccionadas.filter((x) => x.key !== p.key);
+          draft.seleccionadas = draft.seleccionadas.filter((x) => x.key !== p.key && x.titulo.toLowerCase() !== p.titulo.toLowerCase());
         } else {
           if (draft.seleccionadas.length >= 4) draft.seleccionadas.shift();
           draft.seleccionadas.push({
             key: p.key,
             titulo: p.titulo,
-            icono: p.icono,
             color: p.color,
             metricaNombre: p.metricaDefault,
             unidad: p.unidad,
-            cantSem: p.cantSem,
             resultadoFinal: p.resultadoFinal,
-            eslabon: '',
+            checkpoints: [...p.checkpoints],
             hitos: [...p.hitos],
           });
         }
@@ -789,7 +1160,7 @@ function renderAsistente(root, ctx) {
     const otraBtn = document.createElement('button');
     otraBtn.type = 'button';
     otraBtn.className = 'goal-card-btn full';
-    otraBtn.innerHTML = '<span class="pill">+</span><span class="item-title">Otra meta</span>';
+    otraBtn.innerHTML = '<span class="pill">+</span><span class="item-title">Agregar otra meta</span>';
     otraBtn.addEventListener('click', () => {
       abrirBottomSheet({
         titulo: 'Nueva meta',
@@ -798,28 +1169,24 @@ function renderAsistente(root, ctx) {
           f.className = 'stack';
           f.innerHTML = `
             <input name="tit" type="text" placeholder="Título de la meta" required />
-            <input name="met" type="text" placeholder="Métrica semanal (ej. Horas)" required />
-            <input name="cant" type="number" min="1" value="5" placeholder="Cantidad por semana" />
+            <input name="ck1" type="text" placeholder="Primer checkpoint (opcional)" />
             <button class="primary" type="submit">Agregar</button>
           `;
           f.addEventListener('submit', (e) => {
             e.preventDefault();
             const tit = f.tit.value.trim();
-            const met = f.met.value.trim() || 'acciones';
-            const cant = Math.max(1, Number(f.cant.value) || 5);
+            const ck1 = f.ck1.value.trim() || 'Primer paso';
             if (!tit) return;
             if (draft.seleccionadas.length >= 4) draft.seleccionadas.shift();
             draft.seleccionadas.push({
               key: `custom_${Date.now()}`,
               titulo: tit,
-              icono: '🎯',
               color: 'teal',
-              metricaNombre: met,
-              unidad: met.split(' ')[0].toLowerCase(),
-              cantSem: cant,
+              metricaNombre: 'Checkpoints cumplidos',
+              unidad: 'pasos',
               resultadoFinal: tit,
-              eslabon: '',
-              hitos: ['Primer paso', 'Ritmo constante', 'Cierre'],
+              checkpoints: [ck1, 'Avance intermedio', 'Meta lograda'],
+              hitos: [ck1, 'Avance intermedio', 'Meta lograda'],
             });
             guardarDraftWizard(draft);
             cerrar();
@@ -831,62 +1198,28 @@ function renderAsistente(root, ctx) {
     });
     list.appendChild(otraBtn);
 
-    const demoBtn = document.createElement('button');
-    demoBtn.type = 'button';
-    demoBtn.className = 'link-discreto';
-    demoBtn.textContent = 'Cargar ejemplo';
-    demoBtn.addEventListener('click', () => {
-      const ej = crearBorradorEjemplo(draft.anio);
-      ej.paso = 2;
-      guardarDraftWizard(ej);
-      ctx.render();
-    });
+    const ordenTit = document.createElement('div');
+    ordenTit.className = 'section-label';
+    ordenTit.style.marginTop = '12px';
+    ordenTit.textContent = 'Orden por trimestre';
 
-    body.append(list, demoBtn, msg);
-    const btnNext = ctx.crearBotonSimple('Continuar', () => {
-      if (draft.seleccionadas.length === 0) {
-        msg.textContent = 'Elegí al menos 1 meta.';
-        return;
-      }
-      avanzar(2);
-    }, 'primary pill-cta');
-    footer.append(btnNext);
-  } else if (paso === 2) {
-    body.innerHTML = `
-      <div class="wizard-header">
-        <h2>Ordená Q1 a Q4</h2>
-        <div class="muted">Primero la que facilita a las otras.</div>
-      </div>
-    `;
-    const list = document.createElement('div');
-    list.className = 'stack';
+    const ordenList = document.createElement('div');
+    ordenList.className = 'stack';
     const slotsDraft = trimestresConsecutivos(draft.inicio || trimestreDetallable(new Date()));
     draft.seleccionadas.forEach((m, idx) => {
-      if (idx > 0) {
-        const arr = document.createElement('div');
-        arr.className = 'chain-arrow';
-        arr.textContent = '↓';
-        list.appendChild(arr);
-      }
       const slotD = slotsDraft[idx] || { trimestre: idx + 1, anio: draft.anio };
       const row = document.createElement('div');
       row.className = 'row-card';
-      row.draggable = true;
-      row.addEventListener('dragstart', () => { dragMetaIdx = idx; });
-      row.addEventListener('dragover', (e) => e.preventDefault());
-      row.addEventListener('drop', (e) => {
-        e.preventDefault();
-        if (dragMetaIdx === null || dragMetaIdx === idx) return;
-        const [item] = draft.seleccionadas.splice(dragMetaIdx, 1);
-        draft.seleccionadas.splice(idx, 0, item);
-        dragMetaIdx = null;
-        guardarDraftWizard(draft);
-        ctx.render();
-      });
       const headRow = document.createElement('div');
       headRow.className = 'section-head';
       headRow.style.marginBottom = '0';
-      headRow.innerHTML = `<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;"><span class="goal-badge goal-${m.color || 'blue'}">Q${slotD.trimestre}</span><span class="item-title">${m.icono || '🎯'} ${m.titulo}</span></div>`;
+      headRow.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+          <span class="svg-circle-badge" style="width:28px;height:28px;background:${COLOR_META_BG15[m.color || 'blue']};color:${COLOR_META_CSS[m.color || 'blue']};">${iconoMetaSVG(m)}</span>
+          <span class="pill">T${slotD.trimestre}</span>
+          <span class="item-title">${m.titulo}</span>
+        </div>
+      `;
       const acts = document.createElement('div');
       acts.className = 'actions-nowrap';
       if (idx > 0) {
@@ -905,115 +1238,173 @@ function renderAsistente(root, ctx) {
       }
       headRow.appendChild(acts);
       row.appendChild(headRow);
-      list.appendChild(row);
+      ordenList.appendChild(row);
     });
-    body.appendChild(list);
-    footer.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(1), 'pill-cta'),
-      ctx.crearBotonSimple('Continuar', () => avanzar(3), 'primary pill-cta')
-    );
-  } else if (paso === 3) {
-    const q1 = draft.seleccionadas[0];
-    const tpl = PLANTILLAS_METAS.find((p) => p.key === q1.key);
-    const sug = tpl ? tpl.metricasSugeridas : [q1.metricaNombre, 'Acciones semanales', 'Horas enfocadas'];
-    const baseNum = Math.max(1, Number(q1.cantSem) || 10);
-    const opcionesRueda = Array.from(new Set([
-      Math.max(1, Math.round(baseNum * 0.5)),
-      Math.max(2, Math.round(baseNum * 0.8)),
-      baseNum,
-      Math.round(baseNum * 1.2) + (baseNum < 5 ? 1 : 0),
-      Math.round(baseNum * 1.5) + (baseNum < 4 ? 2 : 0),
-    ])).sort((a, b) => a - b);
 
-    body.innerHTML = `
-      <div class="wizard-header">
-        <h2>Meta activa (Q1)</h2>
-        <div class="muted">${q1.icono || '🎯'} ${q1.titulo}</div>
-      </div>
-    `;
-
-    const lblNum = document.createElement('div');
-    lblNum.className = 'section-label';
-    lblNum.style.textAlign = 'center';
-    lblNum.style.marginBottom = '8px';
-    lblNum.textContent = 'Objetivo semanal';
-
-    const wheel = document.createElement('div');
-    wheel.className = 'wheel-picker';
-    for (const num of opcionesRueda) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `wheel-item ${Number(q1.cantSem) === num ? 'selected' : ''}`;
-      b.textContent = String(num);
-      b.addEventListener('click', () => {
-        q1.cantSem = num;
-        guardarDraftWizard(draft);
-        ctx.render();
-      });
-      wheel.appendChild(b);
-    }
-
-    const lblMet = document.createElement('div');
-    lblMet.className = 'section-label';
-    lblMet.style.textAlign = 'center';
-    lblMet.style.margin = '20px 0 8px';
-    lblMet.textContent = 'Qué medís';
-
-    const chips = document.createElement('div');
-    chips.className = 'chips-grid';
-    for (const s of sug) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `chip-btn ${q1.metricaNombre === s ? 'selected' : ''}`;
-      b.textContent = s;
-      b.addEventListener('click', () => {
-        q1.metricaNombre = s;
-        guardarDraftWizard(draft);
-        ctx.render();
-      });
-      chips.appendChild(b);
-    }
-
-    body.append(lblNum, wheel, lblMet, chips);
+    body.append(list, ordenTit, ordenList, msg);
     footer.append(
       ctx.crearBotonSimple('Atrás', () => avanzar(2), 'pill-cta'),
-      ctx.crearBotonSimple('Continuar', () => avanzar(4), 'primary pill-cta')
+      ctx.crearBotonSimple('Continuar', () => {
+        if (draft.seleccionadas.length === 0) {
+          msg.textContent = 'Elegí al menos 1 meta.';
+          return;
+        }
+        avanzar(4);
+      }, 'primary pill-cta')
     );
-  } else {
-    const q1 = draft.seleccionadas[0];
-    const tpl = PLANTILLAS_METAS.find((p) => p.key === q1.key);
-    const opcionesTmv = Array.from(new Set([
-      tpl?.tmv || `1 ${q1.unidad || 'acción'} de ${q1.titulo}`,
-      '10 minutos',
-      '1 unidad mínima',
-      'Leer 1 página',
-    ])).slice(0, 4);
-    if (!draft.tmvQ1) draft.tmvQ1 = opcionesTmv[0];
+  } else if (paso === 4) {
+    if (checkpointMetaIdx >= draft.seleccionadas.length) checkpointMetaIdx = 0;
+    const metaSel = draft.seleccionadas[checkpointMetaIdx] || draft.seleccionadas[0];
+    if (!Array.isArray(metaSel.checkpoints) || metaSel.checkpoints.length === 0) {
+      metaSel.checkpoints = ['Primer paso', 'Avance medio', 'Meta lograda'];
+    }
 
     body.innerHTML = `
       <div class="wizard-header">
-        <h2>Tu mínimo en un día malo</h2>
-        <div class="muted">Con esto igual cuidás tu racha.</div>
+        <h2>Tus checkpoints</h2>
+        <div class="muted">Pasos libres a tu ritmo, sin depender de semanas fijas.</div>
       </div>
     `;
-    const list = document.createElement('div');
-    list.className = 'stack';
-    for (const op of opcionesTmv) {
+
+    if (draft.seleccionadas.length > 1) {
+      const mTabs = document.createElement('div');
+      mTabs.className = 'chips-grid';
+      draft.seleccionadas.forEach((m, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `chip-btn ${idx === checkpointMetaIdx ? 'selected' : ''}`;
+        b.textContent = m.titulo;
+        b.addEventListener('click', () => {
+          checkpointMetaIdx = idx;
+          ctx.render();
+        });
+        mTabs.appendChild(b);
+      });
+      body.appendChild(mTabs);
+    }
+
+    const ckList = document.createElement('div');
+    ckList.className = 'stack';
+    metaSel.checkpoints.forEach((ckTxt, idx) => {
+      const row = document.createElement('div');
+      row.className = 'tb-editor-row';
+      const line = document.createElement('div');
+      line.className = 'row-main';
+      const num = document.createElement('span');
+      num.className = 'pill';
+      num.textContent = String(idx + 1);
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = ckTxt;
+      inp.setAttribute('aria-label', `Checkpoint ${idx + 1}`);
+      inp.addEventListener('input', () => {
+        metaSel.checkpoints[idx] = inp.value;
+        guardarDraftWizard(draft);
+      });
+      const acts = document.createElement('div');
+      acts.className = 'actions-nowrap';
+      if (idx > 0) {
+        acts.appendChild(ctx.crearBotonSimple('↑', () => {
+          [metaSel.checkpoints[idx - 1], metaSel.checkpoints[idx]] = [metaSel.checkpoints[idx], metaSel.checkpoints[idx - 1]];
+          guardarDraftWizard(draft);
+          ctx.render();
+        }));
+      }
+      if (idx < metaSel.checkpoints.length - 1) {
+        acts.appendChild(ctx.crearBotonSimple('↓', () => {
+          [metaSel.checkpoints[idx], metaSel.checkpoints[idx + 1]] = [metaSel.checkpoints[idx + 1], metaSel.checkpoints[idx]];
+          guardarDraftWizard(draft);
+          ctx.render();
+        }));
+      }
+      if (metaSel.checkpoints.length > 1) {
+        acts.appendChild(ctx.crearBotonSimple('✕', () => {
+          metaSel.checkpoints.splice(idx, 1);
+          guardarDraftWizard(draft);
+          ctx.render();
+        }));
+      }
+      line.append(num, inp, acts);
+      row.appendChild(line);
+      ckList.appendChild(row);
+    });
+
+    const fAddCk = document.createElement('form');
+    fAddCk.className = 'row-form';
+    fAddCk.innerHTML = `
+      <input type="text" placeholder="Nuevo checkpoint (ej. Que me acepten)" aria-label="Nuevo checkpoint" />
+      <button class="secondary" type="submit">+ Agregar</button>
+    `;
+    fAddCk.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = fAddCk.querySelector('input');
+      const v = inp.value.trim();
+      if (!v) return;
+      metaSel.checkpoints.push(v);
+      guardarDraftWizard(draft);
+      ctx.render();
+    });
+
+    body.append(ckList, fAddCk, msg);
+    footer.append(
+      ctx.crearBotonSimple('Atrás', () => avanzar(3), 'pill-cta'),
+      ctx.crearBotonSimple('Continuar', () => avanzar(5), 'primary pill-cta')
+    );
+  } else {
+    body.innerHTML = `
+      <div class="wizard-header">
+        <h2>Tus 3 actividades iniciales</h2>
+        <div class="muted">Lo concreto para empezar esta semana y hábitos opcionales.</div>
+      </div>
+    `;
+
+    const actList = document.createElement('div');
+    actList.className = 'stack';
+    const acts = Array.isArray(draft.actividadesSemana) ? draft.actividadesSemana : ['', '', ''];
+    while (acts.length < 3) acts.push('');
+    for (let i = 0; i < 3; i++) {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 120;
+      inp.value = acts[i] || '';
+      inp.placeholder = i === 0 ? 'Actividad principal de hoy' : `Actividad ${i + 1} (opcional)`;
+      inp.setAttribute('aria-label', `Actividad ${i + 1}`);
+      inp.addEventListener('input', () => {
+        acts[i] = inp.value;
+        draft.actividadesSemana = acts;
+        guardarDraftWizard(draft);
+      });
+      actList.appendChild(inp);
+    }
+
+    const habLbl = document.createElement('div');
+    habLbl.className = 'section-label';
+    habLbl.style.marginTop = '12px';
+    habLbl.textContent = 'Hábitos diarios opcionales (nunca son metas)';
+
+    const habChips = document.createElement('div');
+    habChips.className = 'chips-grid';
+    for (const h of HABITOS_REALES_SUGERIDOS) {
+      const on = (draft.habitosElegidos || []).includes(h.key);
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `goal-card-btn full ${draft.tmvQ1 === op ? 'selected' : ''}`;
-      b.innerHTML = `<span class="item-title">${op}</span>`;
+      b.className = `chip-btn ${on ? 'selected' : ''}`;
+      b.textContent = `${h.nombre}`;
       b.addEventListener('click', () => {
-        draft.tmvQ1 = op;
+        const listH = new Set(draft.habitosElegidos || []);
+        if (on) listH.delete(h.key);
+        else listH.add(h.key);
+        draft.habitosElegidos = Array.from(listH);
         guardarDraftWizard(draft);
         ctx.render();
       });
-      list.appendChild(b);
+      habChips.appendChild(b);
     }
-    body.appendChild(list);
+
+    body.append(actList, habLbl, habChips, msg);
     footer.append(
-      ctx.crearBotonSimple('Atrás', () => avanzar(3), 'pill-cta'),
-      ctx.crearBotonSimple('EMPEZAR', finalizarIntro, 'primary pill-cta')
+      ctx.crearBotonSimple('Atrás', () => avanzar(4), 'pill-cta'),
+      ctx.crearBotonSimple(editandoPlanExistente ? 'Guardar cambios' : 'Empezar', finalizarIntro, 'primary pill-cta')
     );
   }
 
@@ -1438,12 +1829,12 @@ function renderAgendaDomingo(root, ctx) {
       const headT = document.createElement('div');
       headT.className = 'section-head';
       headT.style.marginBottom = '0';
-      headT.innerHTML = `<span class="item-title">${t.esHighlight ? '★ Roca · ' : ''}${t.titulo}</span>`;
+      headT.innerHTML = `<span class="item-title">${t.esHighlight ? '★ Principal · ' : ''}${t.titulo}</span>`;
       const actsT = document.createElement('div');
       actsT.className = 'actions';
       if (!t.esHighlight) {
         actsT.appendChild(
-          ctx.crearBotonSimple('Hacer Roca', () => {
+          ctx.crearBotonSimple('Hacer principal', () => {
             const mod = marcarHighlight(tareasDia, t.id);
             const now = Date.now();
             for (const x of mod) {
@@ -1504,7 +1895,7 @@ function renderAgendaDomingo(root, ctx) {
         row.innerHTML = `
           <div class="item-title">${h.nombre}</div>
           <div class="muted">Si ${h.disparadorRutina}, entonces ${h.accion}</div>
-          <div class="muted">Tu mínimo: ${h.versionMinima || h.accion}</div>
+          <div class="muted">Versión breve: ${h.versionMinima || h.accion}</div>
         `;
         const acts = document.createElement('div');
         acts.className = 'actions';
@@ -1734,23 +2125,43 @@ function renderBloqueAdaptativo(ctx, metaId, semanaActual, incluirHistorial = fa
   return wrap;
 }
 
-function renderVistaResumen(root, ctx, estadoActual) {
+function renderVistaResumen(root, ctx) {
   const plan = obtenerPlanActual(ctx.state);
-  const anio = progresoAnio(ctx.state.metas, ctx.state.pasosRuta, ctx.state.tareas, plan?.inicio || null);
-  const semInfo = semanaDelTrimestre(new Date());
+  const inicioCiclo = plan?.inicio || trimestreDetallable(new Date());
+  const slots = trimestresConsecutivos(inicioCiclo);
+  const metasAll = (ctx.state.metas || []).filter((m) => !m.deleted);
+  const pasosAll = (ctx.state.pasosRuta || []).filter((p) => !p.deleted);
+  const tareasAll = (ctx.state.tareas || []).filter((t) => !t.deleted);
+  const anio = progresoAnio(metasAll, pasosAll, tareasAll, inicioCiclo);
+  const tituloAnios = slots[0].anio === slots[3].anio ? `${slots[0].anio}` : `${slots[0].anio}–${slots[3].anio}`;
 
+  const segsAnio = (anio.porTrimestre || [])
+    .filter((pt) => pt.porcentaje > 0)
+    .map((pt) => {
+      const m = pt.metaId ? metasAll.find((x) => x.id === pt.metaId) : null;
+      return { color: m?.color || 'blue', fraccion: Number(pt.porcentaje) / 400 };
+    });
+
+  // 1. Tarjeta superior PLAN ANUAL: anillo + frase + Áreas de Vida con íconos finos
   const cardTop = document.createElement('article');
   cardTop.className = 'card';
   cardTop.innerHTML = `
     <div class="section-head">
-      <h2>Plan ${plan?.anio || ''}</h2>
-      <span class="pill acc">S${semInfo.semana} · Q${semInfo.trimestre}</span>
+      <span class="section-label">PLAN ANUAL</span>
+      <span class="muted">${tituloAnios}</span>
     </div>
-    <div class="row-main" style="margin-bottom:12px;">
-      ${renderRingHTML(anio.porcentaje, 72)}
+    <div class="row-main" style="margin-bottom:14px;">
+      <div class="ring-sm" style="width:76px;height:76px;">
+        ${renderAnilloSegmentadoSVG({
+          size: 76,
+          strokeWidth: 7,
+          porcentaje: anio.porcentaje,
+          segmentos: segsAnio,
+        })}
+      </div>
       <div class="progress-meta">
-        <div class="item-title">${plan?.mision || 'Sin misión'}</div>
-        <div class="muted">Progreso anual encadenado</div>
+        <div class="item-title" style="font-weight:600;">${plan?.mision || 'Tu enfoque del año'}</div>
+        <div class="muted">Progreso general del ciclo</div>
       </div>
     </div>
   `;
@@ -1759,64 +2170,134 @@ function renderVistaResumen(root, ctx, estadoActual) {
     const areasDiv = document.createElement('div');
     areasDiv.className = 'stack';
     for (const [k, val] of Object.entries(plan.evaluacionAreas)) {
+      const metaArea = AREAS_BASE.find((a) => a.key === k);
       const pct = Math.min(100, Math.max(0, Math.round((Number(val) / 10) * 100)));
       const row = document.createElement('div');
       row.className = 'area-row';
-      row.innerHTML = `<span class="area-name">${k}</span><div class="bar"><div class="bar-fill" style="width:${pct}%"></div></div><span class="muted">${val}/10</span>`;
+      row.innerHTML = `
+        <span class="area-name" style="display:inline-flex;align-items:center;gap:6px;width:118px;text-transform:capitalize;">
+          <span style="color:var(--muted);display:inline-flex;">${metaArea?.icon || ICON_TARGET}</span>
+          <span>${metaArea?.label || k}</span>
+        </span>
+        <div class="bar"><div class="bar-fill" style="width:${pct}%"></div></div>
+        <span class="muted" style="min-width:34px;text-align:right;">${val}/10</span>
+      `;
       areasDiv.appendChild(row);
     }
     cardTop.appendChild(areasDiv);
   }
 
+  const tbs = Array.isArray(plan?.timeBlocks) ? plan.timeBlocks : [];
+  if (tbs.length > 0) {
+    const tbWrap = document.createElement('div');
+    tbWrap.className = 'chips-grid';
+    tbWrap.style.marginTop = '12px';
+    for (const b of tbs) {
+      const chip = document.createElement('span');
+      chip.className = 'pill';
+      chip.style.display = 'inline-flex';
+      chip.style.alignItems = 'center';
+      chip.style.gap = '6px';
+      chip.innerHTML = `${ICON_CLOCK}<span>${b.horaInicio}–${b.horaFin} ${b.titulo}</span>`;
+      tbWrap.appendChild(chip);
+    }
+    cardTop.appendChild(tbWrap);
+  }
+  root.appendChild(cardTop);
+
+  // 2. Grilla 2x2 de las 4 metas trimestrales
+  const grid2x2 = document.createElement('div');
+  grid2x2.className = 'plan-goals-grid';
+
+  for (const slot of slots) {
+    const q = slot.trimestre;
+    const matchSlot = (m) => {
+      const mTrim = m.trimestre || inferirTrimestre(m.fechaFin);
+      if (mTrim !== q) return false;
+      const mAnio = Number(m.anio || (m.fechaFin ? m.fechaFin.slice(0, 4) : slot.anio));
+      return mAnio === slot.anio;
+    };
+    const meta =
+      metasAll.find((m) => m.activa !== false && matchSlot(m)) ||
+      metasAll.find((m) => m.activa !== false && (m.trimestre || inferirTrimestre(m.fechaFin)) === q && !m.anio) ||
+      null;
+
+    const pm = meta ? progresoMeta(meta, pasosAll, tareasAll) : { porcentaje: 0 };
+    const colorKey = meta?.color || 'blue';
+    const cardQ = document.createElement('button');
+    cardQ.type = 'button';
+    cardQ.className = 'plan-goal-card';
+    cardQ.innerHTML = `
+      <div class="plan-goal-top">
+        <span class="svg-circle-badge" style="width:36px;height:36px;border-radius:12px;background:${COLOR_META_BG15[colorKey]};color:${COLOR_META_CSS[colorKey]};">${iconoMetaSVG(meta)}</span>
+        <span class="pill">Q${q}</span>
+      </div>
+      <div class="plan-goal-title">${meta?.titulo || `Meta trimestre ${q}`}</div>
+      <div class="plan-goal-foot">
+        <div class="bar"><div class="bar-fill" style="width:${pm.porcentaje}%;background:${COLOR_META_CSS[colorKey]};"></div></div>
+        <div class="plan-goal-pct">${pm.porcentaje}%</div>
+      </div>
+    `;
+    cardQ.addEventListener('click', () => {
+      if (typeof ctx.abrirTrimestre === 'function') ctx.abrirTrimestre(slot.indice - 1);
+      else ctx.mostrarVista('trimestre');
+    });
+    grid2x2.appendChild(cardQ);
+  }
+  root.appendChild(grid2x2);
+
+  // 3. Abajo de todo: botón claro para editar cualquier sección + revisión semanal / Inbox
+  const btnEditarPlan = ctx.crearBotonSimple('Editar mi plan y configuración', () => {
+    abrirBottomSheet({
+      titulo: '¿Qué querés editar?',
+      renderBody: (sBody, cerrar) => {
+        const list = document.createElement('div');
+        list.className = 'stack';
+        const secciones = [
+          ['enfoque', 'Enfoque del año y áreas de vida'],
+          ['horarios', 'Horarios y bloques de foco'],
+          ['metas', 'Tus 4 metas del año'],
+          ['checkpoints', 'Checkpoints de cada meta'],
+          ['actividades', 'Actividades principales y hábitos'],
+        ];
+        for (const [key, label] of secciones) {
+          const b = ctx.crearBotonSimple(label, () => {
+            cerrar();
+            abrirEditorPlan(key, null, ctx);
+            ctx.render();
+          });
+          b.style.textAlign = 'left';
+          list.appendChild(b);
+        }
+        sBody.appendChild(list);
+      },
+    });
+  }, 'primary');
+  btnEditarPlan.style.width = '100%';
+  btnEditarPlan.style.minHeight = '48px';
+
   const pendientesInbox = ctx.state.inbox.filter((i) => !i.deleted && !i.procesado).length;
-  const actions = document.createElement('div');
-  actions.className = 'actions';
-  actions.style.marginTop = '12px';
-  actions.append(
-    ctx.crearBotonSimple('Agenda del domingo', () => {
+  const subActs = document.createElement('div');
+  subActs.className = 'actions';
+  subActs.style.marginTop = '10px';
+  subActs.append(
+    ctx.crearBotonSimple('Revisión semanal', () => {
       pasoDomingo = 1;
       modoForzado = 'agenda_domingo';
       ctx.render();
-    }, 'primary'),
+    }),
     ctx.crearBotonSimple(`Procesar Inbox (${pendientesInbox})`, () => {
       pasoDomingo = 3;
       modoForzado = 'agenda_domingo';
       ctx.render();
-    }),
-    ctx.crearBotonSimple('Editar ruta', () => {
-      modoForzado = 'editor_ruta';
-      ctx.render();
-    }),
-    ctx.crearBotonSimple('Cierre trimestre', () => {
-      modoForzado = 'cierre_trimestre';
-      ctx.render();
-    }),
-    ctx.crearBotonSimple('Abrir asistente', () => {
-      if (plan) ctx.guardarEnColeccion('planesAnuales', { ...plan, armando: true });
-      modoForzado = 'asistente';
-      ctx.render();
     })
   );
-  cardTop.appendChild(actions);
-  root.appendChild(cardTop);
+  if (pendientesInbox > 0) subActs.children[1].classList.add('star-active');
 
-  const metas = ctx.state.metas.filter((m) => !m.deleted && m.activa !== false);
-  for (const m of metas) {
-    const pm = progresoMeta(m, ctx.state.pasosRuta, ctx.state.tareas);
-    const cardM = document.createElement('article');
-    cardM.className = 'row-card';
-    cardM.style.marginBottom = '8px';
-    cardM.innerHTML = `
-      <div class="section-head"><b>Q${m.trimestre || inferirTrimestre(m.fechaFin)} ${m.anio || ''} · ${m.titulo}</b><span class="pill">${pm.porcentaje}%</span></div>
-      <div class="bar"><div class="bar-fill" style="width:${pm.porcentaje}%"></div></div>
-      <div class="muted">Métrica: ${pm.valorActual}/${m.valorObjetivo} ${m.metricaNombre}</div>
-    `;
-    root.appendChild(cardM);
-  }
-
-  const metaTrim =
-    metas.find((m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === semInfo.trimestre) || metas[0] || null;
-  root.appendChild(renderBloqueAdaptativo(ctx, metaTrim?.id || null, semInfo.semana, true));
+  const footWrap = document.createElement('div');
+  footWrap.style.marginTop = '4px';
+  footWrap.append(btnEditarPlan, subActs);
+  root.appendChild(footWrap);
 }
 
 export function renderPlan(ctx) {

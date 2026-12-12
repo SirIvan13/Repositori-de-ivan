@@ -5,61 +5,56 @@ import {
   aplicarPropuestaAdaptativa,
   calcularCumplimiento,
   cambiarEstadoTarea,
-  completarBloqueFoco,
   crearHabito,
+  esHabitoCopiaDeMeta,
   estadoDia,
   estadoPlan,
-  estadoPretemporada,
   evaluarAdaptacion,
   eventosCelebracion,
   inferirTrimestre,
-  iniciarBloqueFoco,
-  interrumpirBloqueFoco,
   marcarHighlight,
   moverTareaANoHacer,
   obtenerTareasActivas,
   ordenSeccionesHoy,
   progresoAutomatizacion,
-  progresoPaso,
+  progresoMeta,
   progresoSemana,
   rachaFlexible,
-  registrarUnidadPaso,
   segmentosAnilloPorMeta,
   semanaDelTrimestre,
-  sugerirRocaHoy,
+  timeBlockActivo,
   trimestreDetallable,
-  valorActualDerivadoMeta,
 } from '/domain/reglas.js';
 import {
   ICON_AJUSTES,
   ICON_ANIO,
+  ICON_BOLT,
   ICON_CHECK,
+  ICON_CLOCK,
+  ICON_FLAME,
   ICON_HABIT,
   ICON_HOY,
   ICON_METAS,
+  ICON_MORE,
   ICON_PLAN,
   ICON_PLUS,
-  ICON_ROUTE,
   ICON_SEMANA,
-  ICON_SHIELD,
-  ICON_STAR,
+  ICON_TARGET,
+  iconoMetaSVG,
 } from '/icons.js';
-import { renderPlan } from '/views/plan.js';
+import { abrirEditorPlan, renderPlan } from '/views/plan.js';
 import { renderSemana } from '/views/semana.js';
-import { renderTrimestre } from '/views/trimestre.js';
+import { renderTrimestre, seleccionarTrimestre } from '/views/trimestre.js';
 import { renderAnio } from '/views/anio.js';
 import {
+  COLOR_META_BG15,
   COLOR_META_CSS,
   abrirBottomSheet,
   animarCheck,
-  animarNumero,
   aplicarPreferenciaAnimaciones,
   cerrarBottomSheet,
   esMovimientoReducido,
   getPrefAnimReducidas,
-  iconoEscudoSVG,
-  iconoLlamaSVG,
-  lanzarConfeti,
   mostrarCelebracionLottie,
   mostrarCelebracionRacha,
   renderAnilloSegmentadoSVG,
@@ -73,9 +68,9 @@ const TAB_ORDEN = ['plan', 'hoy', 'semana', 'trimestre', 'anio'];
 let ultimoPctMostrado = null;
 let ultimaRachaMostrada = null;
 let celebracionTimer = null;
-let focoDuracionMin = 25;
-let focoActivo = null;
-let focoInterval = null;
+let syncPendiente = false;
+let servidorRequiereToken = false;
+let primerSyncCompletado = false;
 let habitoDestacadoId = new URLSearchParams(window.location.search).get('habito') || '';
 let diaSeleccionadoHoy = null;
 
@@ -179,13 +174,14 @@ function obtenerTareasDelDia(fecha = fechaHoy()) {
 }
 
 function obtenerHabitosDelDia(fecha = fechaHoy()) {
+  const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
   const registros = new Map(
     state.registrosHabitos
       .filter((r) => !r.deleted && r.fecha === fecha)
       .map((r) => [r.habitoId, r.estado])
   );
   return state.habitos
-    .filter((h) => !h.deleted)
+    .filter((h) => !h.deleted && !esHabitoCopiaDeMeta(h, metasActivas))
     .map((h) => ({ ...h, estadoHoy: registros.get(h.id) || 'pendiente' }));
 }
 
@@ -244,8 +240,9 @@ function mostrarErrorSync(texto) {
 
 function actualizarVisibilidadToken() {
   const token = leerToken();
-  document.getElementById('ajustes-dot').classList.toggle('hidden', Boolean(token));
-  document.getElementById('token-aviso-ajustes').classList.toggle('hidden', Boolean(token));
+  const mostrarAviso = servidorRequiereToken && !token;
+  document.getElementById('ajustes-dot').classList.toggle('hidden', !mostrarAviso);
+  document.getElementById('token-aviso-ajustes').classList.toggle('hidden', !mostrarAviso);
   const inputAj = document.getElementById('input-token-ajustes');
   if (inputAj && !inputAj.value && token) inputAj.value = token;
 }
@@ -309,24 +306,21 @@ async function sincronizar() {
   actualizarEstadoRed();
   const token = leerToken();
   actualizarVisibilidadToken();
-  if (!token) {
-    setSyncEstado('falta código');
-    return;
-  }
   if (!navigator.onLine) {
     setSyncEstado('sin conexión');
     return;
   }
-  if (sincronizando) return;
+  if (sincronizando) {
+    syncPendiente = true;
+    return;
+  }
   sincronizando = true;
   mostrarErrorSync('');
-  setSyncEstado('sincronizando...');
+  setSyncEstado('guardando...');
 
   try {
-    const headers = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    };
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
 
     const bodyPush = {};
     let hayPendientes = false;
@@ -345,9 +339,10 @@ async function sincronizar() {
         body: JSON.stringify(bodyPush),
       });
       if (respPush.status === 401) {
-        setSyncEstado('código inválido');
-        mostrarErrorSync('Código de sincronización inválido (401).');
-        sincronizando = false;
+        servidorRequiereToken = true;
+        actualizarVisibilidadToken();
+        setSyncEstado(token ? 'código inválido' : 'requiere código');
+        mostrarErrorSync('El servidor requiere código de sincronización (401).');
         return;
       }
       const dataPush = await respPush.json();
@@ -361,9 +356,10 @@ async function sincronizar() {
     } else {
       const respPull = await fetch(`/api/state?since=${state.lastSync}`, { headers });
       if (respPull.status === 401) {
-        setSyncEstado('código inválido');
-        mostrarErrorSync('Código de sincronización inválido (401).');
-        sincronizando = false;
+        servidorRequiereToken = true;
+        actualizarVisibilidadToken();
+        setSyncEstado(token ? 'código inválido' : 'requiere código');
+        mostrarErrorSync('El servidor requiere código de sincronización (401).');
         return;
       }
       const dataPull = await respPull.json();
@@ -375,14 +371,28 @@ async function sincronizar() {
       state.lastSync = dataPull.serverTime || Date.now();
     }
 
+    servidorRequiereToken = false;
+    actualizarVisibilidadToken();
     guardarEstado();
-    render();
-    setSyncEstado('sincronizado');
+
+    const primerArranque = !primerSyncCompletado;
+    primerSyncCompletado = true;
+    const planAct = state.planesAnuales.find((p) => !p.deleted);
+    if (primerArranque && (!planAct || planAct.armando) && vistaActual === 'hoy') {
+      mostrarVista('plan');
+    } else {
+      render();
+    }
+    setSyncEstado('guardado');
   } catch (err) {
     setSyncEstado('pendiente');
     mostrarErrorSync(`No se pudo sincronizar: ${err.message}`);
   } finally {
     sincronizando = false;
+    if (syncPendiente) {
+      syncPendiente = false;
+      sincronizar();
+    }
   }
 }
 
@@ -523,69 +533,134 @@ document.getElementById('btn-deshacer').addEventListener('click', () => {
   }
 });
 
+function calcularProgresoSemanalHoy(hoy, semana) {
+  const progP = progresoSemana({ semana, pasos: state.pasosRuta, tareas: state.tareas });
+  if (progP.porcentaje !== null) return progP.porcentaje;
+  const lunes = lunesDeSemana(hoy);
+  const habitosBase = state.habitos.filter((h) => !h.deleted);
+  const tareasS = [];
+  const habsS = [];
+  for (let i = 0; i < 7; i++) {
+    const f = sumarDiasISO(lunes, i);
+    if (f > hoy) break;
+    tareasS.push(...state.tareas.filter((t) => !t.deleted && t.fecha === f));
+    const regs = new Map(
+      state.registrosHabitos.filter((r) => !r.deleted && r.fecha === f).map((r) => [r.habitoId, r.estado])
+    );
+    habsS.push(...habitosBase.map((h) => ({ ...h, estadoHoy: regs.get(h.id) || 'pendiente' })));
+  }
+  const c = calcularCumplimiento({ tareas: tareasS, habitos: habsS });
+  return c.porcentaje;
+}
+
 function renderProgreso(cumplimiento, segmentosHoy = [], heroInfo = {}) {
   const ringWrap = document.getElementById('hoy-ring-wrap');
-  const metricsEl = document.getElementById('hoy-hero-metrics');
+  const leftEl = document.getElementById('hoy-hero-left');
+  const rightEl = document.getElementById('hoy-hero-right');
   const card = document.getElementById('hoy-progress-card');
-  const fechaSel = heroInfo.fechaSel || fechaHoy();
+  const { meta, rachaInfo, activas = [], fechaSel = fechaHoy(), semana = 1, esDiaDificil = false } = heroInfo;
 
   if (ringWrap) {
     ringWrap.innerHTML = renderAnilloSegmentadoSVG({
-      size: 148,
-      strokeWidth: 14,
+      size: 108,
+      strokeWidth: 11,
       porcentaje: cumplimiento.porcentaje,
       segmentos: segmentosHoy,
-      subtextoCentro: fechaSel === fechaHoy() ? 'HOY' : fechaSel.slice(5),
     });
   }
 
   ultimoPctMostrado = cumplimiento.porcentaje;
   card?.classList.toggle('completo', cumplimiento.porcentaje === 100);
 
-  if (metricsEl) {
-    metricsEl.innerHTML = '';
-    const { meta, paso, rocaTask, rachaInfo, esDiaDificil } = heroInfo;
-    const metVal = meta
-      ? `${valorActualDerivadoMeta(meta, state.pasosRuta, state.tareas)}/${meta.valorObjetivo}`
-      : '—';
-    const rocaVal = rocaTask
-      ? rocaTask.estado === 'hecha'
-        ? 'Hecha'
-        : 'Pendiente'
-      : 'Sin definir';
+  if (leftEl) {
     const rachaVal = `${rachaInfo?.rachaActual || 0} d`;
+    const pctSem = calcularProgresoSemanalHoy(fechaSel, semana);
+    const pctTrim = meta ? progresoMeta(meta, state.pasosRuta, state.tareas).porcentaje : null;
 
-    const rowMeta = document.createElement('div');
-    rowMeta.className = 'hero-metric-row';
-    rowMeta.innerHTML = `<span class="hero-metric-lbl">🎯 Meta</span><div class="actions-nowrap"><span class="hero-metric-val">${metVal}</span></div>`;
-    if (paso) {
-      const bPlus = crearBotonSimple('+1', () => {
-        const antes = capturarSnapshotHoy(fechaSel);
-        const act = registrarUnidadPaso(paso, 1);
-        animarCheck(bPlus, true);
-        guardarEnColeccion('pasosRuta', act);
-        reaccionarCelebracion(antes, fechaSel);
+    leftEl.innerHTML = `
+      <div class="hero-stat-pill" title="Racha activa">
+        <span class="svg-circle-badge" style="background:rgba(245,158,11,0.16);color:#F59E0B;">${ICON_FLAME}</span>
+        <span class="hero-stat-val">${rachaVal}</span>
+      </div>
+      <div class="hero-stat-pill" title="Progreso de la semana">
+        <span class="svg-circle-badge" style="background:rgba(16,185,129,0.16);color:#10B981;">${ICON_BOLT}</span>
+        <span class="hero-stat-val">${pctSem !== null ? `${pctSem}%` : '—'}</span>
+      </div>
+      <div class="hero-stat-pill" title="Progreso del trimestre">
+        <span class="svg-circle-badge" style="background:rgba(59,130,246,0.16);color:#3B82F6;">${ICON_TARGET}</span>
+        <span class="hero-stat-val">${pctTrim !== null ? `${pctTrim}%` : '—'}</span>
+      </div>
+    `;
+  }
+
+  if (rightEl) {
+    rightEl.innerHTML = '';
+    const tareasDia = obtenerTareasDelDia(fechaSel);
+    const visibles = (esDiaDificil
+      ? activas.filter((t) => t.esHighlight || t.estado === 'hecha')
+      : activas
+    ).slice(0, 3);
+
+    for (const t of visibles) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `hero-mini-task ${t.estado === 'hecha' ? 'hecha' : ''}`;
+      btn.setAttribute('aria-pressed', t.estado === 'hecha' ? 'true' : 'false');
+      btn.innerHTML = `<span class="hero-mini-dot">${t.estado === 'hecha' ? '✓' : ''}</span><span class="hero-mini-title">${t.titulo}</span>`;
+      btn.addEventListener('click', () => {
+        const next = t.estado === 'hecha' ? 'pendiente' : 'hecha';
+        const dot = btn.querySelector('.hero-mini-dot');
+        if (dot) animarCheck(dot, next === 'hecha');
+        actualizarEstadoTarea(t.id, next, fechaSel);
       });
-      bPlus.style.minHeight = '32px';
-      bPlus.style.padding = '4px 10px';
-      rowMeta.querySelector('.actions-nowrap').appendChild(bPlus);
+      rightEl.appendChild(btn);
     }
 
-    const rowRoca = document.createElement('div');
-    rowRoca.className = 'hero-metric-row';
-    rowRoca.innerHTML = `<span class="hero-metric-lbl">★ Roca</span><span class="hero-metric-val">${rocaVal}</span>`;
-
-    const rowRacha = document.createElement('div');
-    rowRacha.className = 'hero-metric-row';
-    rowRacha.innerHTML = `<span class="hero-metric-lbl">🔥 Racha</span><span class="hero-metric-val">${rachaVal}</span>`;
-
-    metricsEl.append(rowMeta, rowRoca, rowRacha);
-    if (esDiaDificil) {
-      const chip = document.createElement('span');
-      chip.className = 'pill acc';
-      chip.textContent = 'Día difícil';
-      metricsEl.appendChild(chip);
+    const acts = document.createElement('div');
+    acts.className = 'hero-right-acts';
+    if (activas.length < MAX_TAREAS_DIARIAS) {
+      const bAdd = crearBotonSimple('+', () => abrirFormNuevaTareaSheet(fechaSel, activas.length === 0));
+      bAdd.classList.add('hero-mini-add');
+      bAdd.setAttribute('aria-label', 'Agregar actividad');
+      acts.appendChild(bAdd);
     }
+    if (activas.length > 0) {
+      const bMore = document.createElement('button');
+      bMore.type = 'button';
+      bMore.className = 'btn-sm hero-mini-add';
+      bMore.innerHTML = ICON_MORE;
+      bMore.setAttribute('aria-label', 'Editar actividades');
+      bMore.addEventListener('click', () => {
+        if (activas.length === 1) {
+          abrirDetalleTareaSheet(activas[0], tareasDia, esDiaDificil, fechaSel);
+          return;
+        }
+        abrirBottomSheet({
+          titulo: 'Actividades de hoy',
+          renderBody: (body, cerrar) => {
+            const list = document.createElement('div');
+            list.className = 'stack';
+            for (const itemT of activas) {
+              const rowBtn = crearBotonSimple(`${itemT.esHighlight ? '★ ' : ''}${itemT.titulo}`, () => {
+                cerrar();
+                abrirDetalleTareaSheet(itemT, tareasDia, esDiaDificil, fechaSel);
+              });
+              rowBtn.style.textAlign = 'left';
+              list.appendChild(rowBtn);
+            }
+            list.appendChild(
+              crearBotonSimple(esDiaDificil ? 'Quitar Día difícil' : 'Activar Día difícil', () => {
+                cerrar();
+                toggleDiaDificilHoy(fechaSel);
+              })
+            );
+            body.appendChild(list);
+          },
+        });
+      });
+      acts.appendChild(bMore);
+    }
+    if (acts.children.length > 0) rightEl.appendChild(acts);
   }
 }
 
@@ -622,13 +697,37 @@ function renderWeekStripHoy(hoy, fechaSel) {
   }
 }
 
-function renderHeatmapHoy(hoy) {
+function renderTarjetaCentralHoy(hoy) {
   const card = document.getElementById('hoy-heatmap-card');
   if (!card) return;
+  const plan = state.planesAnuales.find((p) => !p.deleted) || null;
+  const tbActivo = timeBlockActivo(plan?.timeBlocks || [], new Date());
+
+  if (tbActivo) {
+    card.className = 'timeblock-card';
+    card.setAttribute('aria-label', 'Bloque de foco activo');
+    card.innerHTML = `
+      <div class="section-head" style="margin-bottom:4px;">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span class="svg-circle-badge" style="width:32px;height:32px;background:var(--accent-soft);color:var(--accent);">${ICON_CLOCK}</span>
+          <span class="section-label" style="color:var(--text);">${tbActivo.bloque.titulo}</span>
+        </div>
+        <span class="pill acc">Hasta ${tbActivo.horaFin}</span>
+      </div>
+      <div class="timeblock-timer">${tbActivo.minutosRestantes} min</div>
+      <div class="bar" style="margin:6px 0;"><div class="bar-fill" style="width:${tbActivo.progresoPct}%;"></div></div>
+      <div class="muted">En curso (fijo por horario) · marcá las actividades que completes</div>
+    `;
+    return;
+  }
+
+  card.className = 'heatmap-card';
+  card.setAttribute('aria-label', 'Constancia');
   const lunesAct = lunesDeSemana(hoy);
   const inicio = sumarDiasISO(lunesAct, -13 * 7);
   const fin = sumarDiasISO(lunesAct, 6);
-  const habitosBase = state.habitos.filter((h) => !h.deleted);
+  const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
+  const habitosBase = state.habitos.filter((h) => !h.deleted && !esHabitoCopiaDeMeta(h, metasActivas));
 
   const grid = document.createElement('div');
   grid.className = 'heatmap-grid';
@@ -658,7 +757,7 @@ function renderHeatmapHoy(hoy) {
     grid.appendChild(cell);
   }
 
-  card.innerHTML = `<div class="section-head" style="margin-bottom:4px;"><h2 class="section-label">Constancia</h2><span class="muted">${inicio.slice(5)} · ${fin.slice(5)}</span></div>`;
+  card.innerHTML = `<div class="section-head" style="margin-bottom:4px;"><h2 class="section-label">Constancia</h2><span class="muted">${inicio.slice(5)} – ${fin.slice(5)}</span></div>`;
   card.appendChild(grid);
 }
 
@@ -689,11 +788,9 @@ function toggleAcordeon(key) {
 
 function obtenerMetaYCaminoActual() {
   const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
-  const plan = state.planesAnuales.find((p) => !p.deleted) || null;
-  const pre = estadoPretemporada(plan, new Date());
+  const trimObjetivo = trimestreDetallable(new Date());
   const semInfo = semanaDelTrimestre(new Date());
 
-  const trimObjetivo = pre.enPretemporada ? pre.inicio : trimestreDetallable(new Date());
   const metaActual =
     metasActivas.find((m) => {
       const mT = m.trimestre || inferirTrimestre(m.fechaFin);
@@ -710,29 +807,23 @@ function obtenerMetaYCaminoActual() {
       paso: null,
       semana: semInfo.semana,
       esRevision: semInfo.esRevision,
-      pretemporada: pre,
     };
   }
 
   const pasosMeta = state.pasosRuta.filter(
     (p) => !p.deleted && p.tipo !== 'evento' && p.estado !== 'movido' && p.metaId === metaActual.id
   );
-  const paso = pre.enPretemporada
-    ? pasosMeta.find((p) => Number(p.semana) === 1 && p.estado === 'pendiente') ||
-      pasosMeta.find((p) => p.estado === 'pendiente') ||
-      pasosMeta[0] ||
-      null
-    : pasosMeta.find((p) => Number(p.semana) === semInfo.semana && p.estado === 'pendiente') ||
-      pasosMeta.find((p) => Number(p.semana) === semInfo.semana) ||
-      pasosMeta.find((p) => p.estado === 'pendiente') ||
-      null;
+  const paso =
+    pasosMeta.find((p) => p.tipo === 'checkpoint' && p.estado === 'pendiente') ||
+    pasosMeta.find((p) => Number(p.semana) === semInfo.semana && p.estado === 'pendiente') ||
+    pasosMeta.find((p) => p.estado === 'pendiente') ||
+    null;
 
   return {
     meta: metaActual,
     paso,
-    semana: pre.enPretemporada ? 1 : semInfo.semana,
-    esRevision: pre.enPretemporada ? false : semInfo.esRevision,
-    pretemporada: pre,
+    semana: semInfo.semana,
+    esRevision: semInfo.esRevision,
   };
 }
 
@@ -838,15 +929,15 @@ function abrirFormNuevaTareaSheet(fecha = diaSeleccionadoHoy || fechaHoy(), forz
   const metasActivas = state.metas.filter((m) => !m.deleted && m.activa !== false);
   const pasosDisp = state.pasosRuta.filter((p) => !p.deleted && p.estado !== 'movido');
   abrirBottomSheet({
-    titulo: forzarHighlight ? 'Definir Roca' : 'Nueva tarea',
+    titulo: forzarHighlight ? 'Actividad principal' : 'Nueva actividad',
     renderBody: (body, cerrar) => {
       const f = document.createElement('form');
       f.className = 'stack';
       f.innerHTML = `
-        <input name="tit" type="text" placeholder="Ej. Enviar 4 CV" maxlength="120" required />
+        <input name="tit" type="text" placeholder="Ej. Revisar CV o preparar entrevista" maxlength="120" required />
         <input name="cant" type="number" min="1" value="1" placeholder="Cantidad" />
         ${metasActivas.length > 0 ? `<select name="meta"><option value="">Sin meta</option>${metasActivas.map((m) => `<option value="${m.id}">${m.titulo}</option>`).join('')}</select>` : ''}
-        ${pasosDisp.length > 0 ? `<select name="paso"><option value="">Sin paso</option>${pasosDisp.map((p) => `<option value="${p.id}">S${p.semana || '⚡'} · ${p.titulo}</option>`).join('')}</select>` : ''}
+        ${pasosDisp.length > 0 ? `<select name="paso"><option value="">Sin checkpoint</option>${pasosDisp.map((p) => `<option value="${p.id}">${p.titulo}</option>`).join('')}</select>` : ''}
         <div class="msg" data-msg></div>
         <button class="primary" type="submit">Agregar</button>
       `;
@@ -882,10 +973,10 @@ function abrirFormNuevoHabitoSheet() {
       f.className = 'stack';
       f.innerHTML = `
         <input name="nombre" type="text" placeholder="Nombre (ej. Hidratación)" required />
-        <input name="previo" type="text" placeholder="Hábito previo (ej. Dejar botella lista)" required />
-        <input name="disp" type="text" placeholder="Si [rutina] (ej. termino de desayunar)" required />
-        <input name="accion" type="text" placeholder="entonces [acción]" required />
-        <input name="tmv" type="text" placeholder="Tu mínimo en día difícil" />
+        <input name="previo" type="text" placeholder="Preparación previa (ej. Dejar botella lista)" required />
+        <input name="disp" type="text" placeholder="Después de… (ej. termino de desayunar)" required />
+        <input name="accion" type="text" placeholder="Acción diaria (ej. tomar un vaso de agua)" required />
+        <input name="tmv" type="text" placeholder="Versión breve para días cargados (opcional)" />
         <label class="field"><span class="field-label">Recordatorio silencioso (opcional)</span><input name="hora" type="time" /></label>
         ${metasActivas.length > 0 ? `<select name="meta"><option value="">Sin meta</option>${metasActivas.map((m) => `<option value="${m.id}">${m.titulo}</option>`).join('')}</select>` : ''}
         <div class="msg" data-msg></div>
@@ -904,6 +995,10 @@ function abrirFormNuevoHabitoSheet() {
         });
         if (!r.ok) {
           f.querySelector('[data-msg]').textContent = r.error;
+          return;
+        }
+        if (esHabitoCopiaDeMeta(r.habito, metasActivas)) {
+          f.querySelector('[data-msg]').textContent = 'Ese nombre coincide con una meta del trimestre. Creá un hábito concreto distinto.';
           return;
         }
         const habSync = { ...r.habito };
@@ -926,20 +1021,8 @@ function abrirDetalleTareaSheet(t, tareasDia, esDiaDificil, fecha) {
       if (metaAsoc) {
         const mInfo = document.createElement('div');
         mInfo.className = 'muted';
-        mInfo.textContent = metaAsoc.woop?.planSiEntonces
-          ? `${metaAsoc.titulo} · Plan: ${metaAsoc.woop.planSiEntonces}`
-          : metaAsoc.titulo;
+        mInfo.textContent = metaAsoc.titulo;
         wrap.appendChild(mInfo);
-      }
-
-      if (t.esHighlight && t.estado === 'pendiente') {
-        const fRow = document.createElement('div');
-        fRow.className = 'actions';
-        fRow.append(
-          crearBotonSimple('Foco 25 min', () => { cerrar(); iniciarFocoRoca(t, 25); }, 'primary'),
-          crearBotonSimple('Foco 50 min', () => { cerrar(); iniciarFocoRoca(t, 50); })
-        );
-        wrap.appendChild(fRow);
       }
 
       const acts = document.createElement('div');
@@ -949,11 +1032,11 @@ function abrirDetalleTareaSheet(t, tareasDia, esDiaDificil, fecha) {
           cerrar();
           actualizarEstadoTarea(t.id, t.estado === 'hecha' ? 'pendiente' : 'hecha', fecha);
         }),
-        crearBotonSimple(esDiaDificil ? 'Quitar Día difícil' : 'Día difícil', () => {
+        crearBotonSimple(esDiaDificil ? 'Quitar modo liviano' : 'Día liviano', () => {
           cerrar();
           toggleDiaDificilHoy(fecha);
         }),
-        crearBotonSimple('Hacer Roca', () => {
+        crearBotonSimple('Marcar principal', () => {
           cerrar();
           aplicarCambioTareas(marcarHighlight(tareasDia, t.id), fecha);
         }),
@@ -961,7 +1044,7 @@ function abrirDetalleTareaSheet(t, tareasDia, esDiaDificil, fecha) {
           cerrar();
           actualizarEstadoTarea(t.id, t.estado === 'no_hecha' ? 'pendiente' : 'no_hecha', fecha);
         }),
-        crearBotonSimple('No hacer', () => {
+        crearBotonSimple('No hacer hoy', () => {
           cerrar();
           aplicarCambioTareas(moverTareaANoHacer(tareasDia, t.id), fecha);
         })
@@ -979,13 +1062,31 @@ function abrirDetalleTareaSheet(t, tareasDia, esDiaDificil, fecha) {
       });
 
       wrap.append(acts, fEdit);
+      if (Array.isArray(t.submetas) && t.submetas.length > 0) {
+        const subList = document.createElement('div');
+        subList.className = 'submeta-list';
+        t.submetas.forEach((s, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `submeta-btn ${s.hecha ? 'hecha' : ''}`;
+          btn.textContent = `${s.hecha ? '✓' : '○'} ${s.titulo}`;
+          btn.addEventListener('click', () => {
+            const nuevas = t.submetas.map((item, j) => (j === idx ? { ...item, hecha: !item.hecha } : item));
+            t.submetas = nuevas;
+            btn.classList.toggle('hecha', nuevas[idx].hecha);
+            btn.textContent = `${nuevas[idx].hecha ? '✓' : '○'} ${s.titulo}`;
+            guardarEnColeccion('tareas', { ...t, submetas: nuevas });
+          });
+          subList.appendChild(btn);
+        });
+        wrap.appendChild(subList);
+      }
       body.appendChild(wrap);
     },
   });
 }
 
 function abrirDetalleHabitoSheet(h, autoInfo, esDiaDificil, fecha) {
-  const metaHab = h.metaId ? state.metas.find((m) => !m.deleted && m.id === h.metaId) : null;
   abrirBottomSheet({
     titulo: h.nombre,
     renderBody: (body, cerrar) => {
@@ -993,10 +1094,9 @@ function abrirDetalleHabitoSheet(h, autoInfo, esDiaDificil, fecha) {
       wrap.className = 'stack';
       wrap.innerHTML = `
         <div class="habito-regla">${h.reglaSiEntonces}</div>
-        <div class="muted">Previo: ${h.habitoPrevio}</div>
-        <div class="muted">Tu mínimo: ${h.versionMinima || h.accion}</div>
+        <div class="muted">Preparación previa: ${h.habitoPrevio}</div>
+        <div class="muted">Versión breve: ${h.versionMinima || h.accion}</div>
         ${h.horaRecordatorio ? `<div class="muted">Recordatorio: ${h.horaRecordatorio}</div>` : ''}
-        ${metaHab?.woop?.planSiEntonces ? `<div class="muted">Plan obstáculo: ${metaHab.woop.planSiEntonces}</div>` : ''}
         <div class="habito-auto-wrap">
           <div class="habito-auto-bar"><div class="habito-auto-fill" style="width:${autoInfo.porcentaje}%"></div></div>
           <span class="muted">${autoInfo.dias}/${autoInfo.objetivo} d</span>
@@ -1005,7 +1105,7 @@ function abrirDetalleHabitoSheet(h, autoInfo, esDiaDificil, fecha) {
       const acts = document.createElement('div');
       acts.className = 'actions';
       acts.append(
-        crearBotonSimple(esDiaDificil ? 'Quitar Día difícil' : 'Día difícil', () => {
+        crearBotonSimple(esDiaDificil ? 'Quitar modo liviano' : 'Día liviano', () => {
           cerrar();
           toggleDiaDificilHoy(fecha);
         }),
@@ -1018,72 +1118,6 @@ function abrirDetalleHabitoSheet(h, autoInfo, esDiaDificil, fecha) {
       body.appendChild(wrap);
     },
   });
-}
-
-function renderTarjetaTarea(t, tareasHoy, esDiaDificil, fecha = fechaHoy()) {
-  const metaAsoc = t.metaId ? state.metas.find((m) => !m.deleted && m.id === t.metaId) : null;
-  const colorVar = COLOR_META_CSS[metaAsoc?.color] || 'var(--accent)';
-
-  const card = document.createElement('article');
-  card.className = `row-card ${t.estado === 'hecha' ? 'done-row' : ''}`;
-
-  const mainRow = document.createElement('div');
-  mainRow.className = 'row-main';
-
-  const ico = document.createElement('span');
-  ico.className = 'row-color-icon';
-  ico.style.color = colorVar;
-  ico.innerHTML = metaAsoc?.icono || ICON_STAR;
-
-  const textCol = document.createElement('div');
-  textCol.className = 'row-text';
-  textCol.setAttribute('role', 'button');
-  textCol.tabIndex = 0;
-  textCol.addEventListener('click', () => abrirDetalleTareaSheet(t, tareasHoy, esDiaDificil, fecha));
-  textCol.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      abrirDetalleTareaSheet(t, tareasHoy, esDiaDificil, fecha);
-    }
-  });
-
-  const title = document.createElement('div');
-  title.className = `item-title ${t.estado}`;
-  title.textContent = t.titulo;
-  textCol.appendChild(title);
-
-  const checkBtn = crearBotonCheck(t.estado === 'hecha', `Marcar tarea "${t.titulo}"`, () => {
-    const prev = t.estado;
-    const next = prev === 'hecha' ? 'pendiente' : 'hecha';
-    animarCheck(checkBtn, next === 'hecha');
-    actualizarEstadoTarea(t.id, next, fecha);
-    if (next === 'hecha') {
-      mostrarToastDeshacer('Hecha', () => actualizarEstadoTarea(t.id, prev, fecha));
-    }
-  });
-  checkBtn.classList.add('btn-check-sq');
-
-  mainRow.append(ico, textCol, checkBtn);
-  card.appendChild(mainRow);
-
-  if (Array.isArray(t.submetas) && t.submetas.length > 0) {
-    const subList = document.createElement('div');
-    subList.className = 'submeta-list';
-    t.submetas.forEach((s, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `submeta-btn ${s.hecha ? 'hecha' : ''}`;
-      btn.textContent = `${s.hecha ? '✓' : '○'} ${s.titulo}`;
-      btn.addEventListener('click', () => {
-        const nuevas = t.submetas.map((item, j) => (j === idx ? { ...item, hecha: !item.hecha } : item));
-        guardarEnColeccion('tareas', { ...t, submetas: nuevas });
-      });
-      subList.appendChild(btn);
-    });
-    card.appendChild(subList);
-  }
-
-  return card;
 }
 
 function aplicarOrdenHoy() {
@@ -1105,19 +1139,30 @@ function aplicarOrdenHoy() {
   return { franja, etiqueta, esNocheSuave };
 }
 
+function formatoFechaApple(fechaStr) {
+  try {
+    return new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: 'numeric', month: 'short' })
+      .format(new Date(`${fechaStr}T12:00:00`))
+      .toUpperCase()
+      .replace(/\./g, '');
+  } catch {
+    return fechaStr;
+  }
+}
+
 // Render principal
 function render() {
   const hoy = fechaHoy();
   if (!diaSeleccionadoHoy) diaSeleccionadoHoy = hoy;
   const fechaSel = diaSeleccionadoHoy;
   aplicarOrdenHoy();
-  const { meta, paso, semana, pretemporada } = obtenerMetaYCaminoActual();
+  const { meta, semana } = obtenerMetaYCaminoActual();
 
   const rachaInfo = rachaFlexible(state.registrosDias.filter((r) => !r.deleted));
   ultimaRachaMostrada = rachaInfo.rachaActual;
-  const topbarRacha = document.getElementById('topbar-racha');
-  if (topbarRacha) {
-    topbarRacha.textContent = `🔥 ${rachaInfo.rachaActual}`;
+  const topbarFecha = document.getElementById('topbar-fecha');
+  if (topbarFecha) {
+    topbarFecha.textContent = formatoFechaApple(vistaActual === 'hoy' ? fechaSel : hoy);
   }
 
   if (vistaActual === 'hoy') {
@@ -1138,113 +1183,80 @@ function render() {
       habitos: habitosHoy,
       pasos: state.pasosRuta,
     });
-    renderProgreso(cumplimiento, segsHoy.segmentos, { meta, paso, rocaTask, rachaInfo, esDiaDificil, fechaSel });
-    renderHeatmapHoy(hoy);
-    renderPropuestaHoy(meta?.id || null, semana, Boolean(pretemporada?.enPretemporada));
+    renderProgreso(cumplimiento, segsHoy.segmentos, { meta, rocaTask, rachaInfo, activas, esDiaDificil, fechaSel, semana });
+    renderTarjetaCentralHoy(hoy);
+    renderPropuestaHoy(meta?.id || null, semana, false);
 
-    const tardeTasks = (esDiaDificil
-      ? activas.filter((t) => !t.esHighlight && t.estado === 'hecha')
-      : activas.filter((t) => !t.esHighlight)
-    ).sort((a, b) => (a.estado === 'hecha' ? 1 : 0) - (b.estado === 'hecha' ? 1 : 0));
-
-    // Tarjeta única protagonista: La Roca
+    // Actividades principales del día (máx. 3, sin Pomodoro pegado a tareas)
+    const btnAggAct = document.getElementById('btn-agregar-actividad');
+    if (btnAggAct) {
+      btnAggAct.classList.toggle('hidden', activas.length >= MAX_TAREAS_DIARIAS || activas.length === 0);
+      btnAggAct.onclick = () => abrirFormNuevaTareaSheet(fechaSel, activas.length === 0);
+    }
     const listaRoca = document.getElementById('lista-roca');
     listaRoca.innerHTML = '';
-    const sug = !rocaTask ? sugerirRocaHoy({ paso, tareas: state.tareas, diaSemana: new Date().getDay() }) : null;
-    const rocaCard = document.createElement('article');
-    rocaCard.className = 'roca-hero-card';
-    const metaRoca = (rocaTask?.metaId && state.metas.find((m) => !m.deleted && m.id === rocaTask.metaId)) || meta;
-    const colorRoca = COLOR_META_CSS[metaRoca?.color] || 'var(--accent)';
-    if (metaRoca?.color) rocaCard.style.borderColor = colorRoca;
-
-    const bloques = Array.isArray(regDia?.bloquesFoco) ? regDia.bloquesFoco : [];
-    const hayEnCurso = bloques.some((b) => b.estado === 'en_curso');
-    const ultimoInterrumpido = !hayEnCurso ? [...bloques].reverse().find((b) => b.estado === 'interrumpido') : null;
-
-    const headRoca = document.createElement('div');
-    headRoca.className = 'row-main';
-    const icoR = document.createElement('span');
-    icoR.className = 'row-color-icon';
-    icoR.style.color = colorRoca;
-    icoR.innerHTML = metaRoca?.icono || ICON_STAR;
-
-    const txtR = document.createElement('div');
-    txtR.className = 'row-text';
-    const titR = document.createElement('div');
-    titR.className = `item-title ${rocaTask?.estado === 'hecha' ? 'hecha' : ''}`;
-    titR.style.fontSize = '18px';
-    titR.style.fontWeight = '800';
-    titR.textContent = rocaTask ? rocaTask.titulo : sug ? sug.titulo : 'Definir tu Roca';
-    txtR.appendChild(titR);
-
-    if (rocaTask) {
-      txtR.setAttribute('role', 'button');
-      txtR.tabIndex = 0;
-      txtR.addEventListener('click', () => abrirDetalleTareaSheet(rocaTask, tareasHoy, esDiaDificil, fechaSel));
-    }
-
-    headRoca.append(icoR, txtR);
-    if (ultimoInterrumpido && rocaTask?.estado === 'pendiente') {
-      const chipInt = document.createElement('span');
-      chipInt.className = 'pill';
-      chipInt.textContent = `Tanda ${ultimoInterrumpido.tanda} interrumpida`;
-      headRoca.appendChild(chipInt);
-    }
-    rocaCard.appendChild(headRoca);
-
-    const ctaBtn = document.createElement('button');
-    ctaBtn.type = 'button';
-    ctaBtn.className = 'primary roca-cta';
-    if (!rocaTask) {
-      ctaBtn.textContent = sug ? 'EMPEZAR' : 'AGREGAR ROCA';
-      ctaBtn.addEventListener('click', () => {
-        if (!sug) {
-          abrirFormNuevaTareaSheet(fechaSel, true);
-          return;
-        }
-        const r = agregarTareaDiaria(obtenerTareasDelDia(fechaSel), {
-          titulo: sug.titulo,
-          cantidad: sug.cantidad,
-          esHighlight: true,
-          metaId: sug.metaId,
-          pasoId: sug.pasoId,
-        });
-        if (r.ok) {
-          guardarEnColeccion('tareas', { ...r.tarea, fecha: fechaSel });
-          iniciarFocoRoca({ ...r.tarea, fecha: fechaSel }, focoDuracionMin);
-        }
-      });
-    } else if (rocaTask.estado === 'hecha') {
-      ctaBtn.textContent = 'HECHA';
-      ctaBtn.style.background = 'var(--done)';
-      ctaBtn.style.borderColor = 'var(--done-dark)';
-      ctaBtn.style.color = 'var(--done-text)';
-      ctaBtn.addEventListener('click', () => abrirDetalleTareaSheet(rocaTask, tareasHoy, esDiaDificil, fechaSel));
-    } else {
-      ctaBtn.textContent = ultimoInterrumpido ? `EMPEZAR TANDA ${ultimoInterrumpido.tanda + 1}` : 'EMPEZAR';
-      ctaBtn.addEventListener('click', () => iniciarFocoRoca(rocaTask, focoDuracionMin));
-    }
-    rocaCard.appendChild(ctaBtn);
-    listaRoca.appendChild(rocaCard);
-
-    // Tarde (lista limpia: ícono + nombre + ✓ cuadrado)
-    const btnAggTarde = document.getElementById('btn-agregar-tarde');
-    if (btnAggTarde) {
-      btnAggTarde.classList.toggle('hidden', activas.length >= MAX_TAREAS_DIARIAS || tardeTasks.length === 0);
-      btnAggTarde.onclick = () => abrirFormNuevaTareaSheet(fechaSel, false);
-    }
-    const listaTareas = document.getElementById('lista-tareas');
-    listaTareas.innerHTML = '';
-    if (tardeTasks.length === 0) {
+    if (activas.length === 0) {
       const btnEmptyT = document.createElement('button');
       btnEmptyT.type = 'button';
       btnEmptyT.className = 'secondary';
-      btnEmptyT.textContent = '+ Agregar';
-      btnEmptyT.addEventListener('click', () => abrirFormNuevaTareaSheet(fechaSel, false));
-      listaTareas.appendChild(btnEmptyT);
+      btnEmptyT.textContent = '+ Agregar actividad de hoy';
+      btnEmptyT.addEventListener('click', () => abrirFormNuevaTareaSheet(fechaSel, true));
+      listaRoca.appendChild(btnEmptyT);
     } else {
-      for (const t of tardeTasks) {
-        listaTareas.appendChild(renderTarjetaTarea(t, tareasHoy, esDiaDificil, fechaSel));
+      const ordenadas = [...activas].sort((a, b) => (a.estado === 'hecha' ? 1 : 0) - (b.estado === 'hecha' ? 1 : 0));
+      for (const t of ordenadas) {
+        const metaT = (t.metaId && state.metas.find((m) => !m.deleted && m.id === t.metaId)) || meta;
+        const colorKeyT = metaT?.color || 'blue';
+        const row = document.createElement('article');
+        row.className = `row-card ${t.estado === 'hecha' ? 'done-row' : ''}`;
+
+        const mainRow = document.createElement('div');
+        mainRow.className = 'row-main';
+
+        const icoT = document.createElement('span');
+        icoT.className = 'svg-circle-badge';
+        icoT.style.width = '36px';
+        icoT.style.height = '36px';
+        icoT.style.background = COLOR_META_BG15[colorKeyT] || 'rgba(59,130,246,0.16)';
+        icoT.style.color = COLOR_META_CSS[colorKeyT] || 'var(--accent)';
+        icoT.innerHTML = iconoMetaSVG(metaT);
+
+        const textCol = document.createElement('div');
+        textCol.className = 'row-text';
+        textCol.setAttribute('role', 'button');
+        textCol.tabIndex = 0;
+        textCol.addEventListener('click', () => abrirDetalleTareaSheet(t, tareasHoy, esDiaDificil, fechaSel));
+        textCol.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            abrirDetalleTareaSheet(t, tareasHoy, esDiaDificil, fechaSel);
+          }
+        });
+
+        const titT = document.createElement('div');
+        titT.className = `item-title ${t.estado === 'hecha' ? 'hecha' : t.estado === 'no_hecha' ? 'no_hecha' : ''}`;
+        titT.textContent = t.titulo;
+        textCol.appendChild(titT);
+        if (t.esHighlight) {
+          const badgeP = document.createElement('div');
+          badgeP.className = 'muted';
+          badgeP.textContent = 'Principal';
+          textCol.appendChild(badgeP);
+        }
+
+        const chk = crearBotonCheck(t.estado === 'hecha', `Marcar actividad "${t.titulo}"`, () => {
+          const next = t.estado === 'hecha' ? 'pendiente' : 'hecha';
+          animarCheck(chk, next === 'hecha');
+          actualizarEstadoTarea(t.id, next, fechaSel);
+          if (next === 'hecha') {
+            mostrarToastDeshacer('Hecha', () => actualizarEstadoTarea(t.id, t.estado, fechaSel));
+          }
+        });
+        chk.classList.add('btn-check-sq');
+
+        mainRow.append(icoT, textCol, chk);
+        row.appendChild(mainRow);
+        listaRoca.appendChild(row);
       }
     }
 
@@ -1256,7 +1268,7 @@ function render() {
         : `${pendientesHoy} pendientes`;
     renderCierreNocturnoHoy(regDia);
 
-    // Hábitos (solo ícono colorido + nombre capitalizado + ✓ cuadrado; detalle en bottom sheet)
+    // Hábitos (ícono SVG en círculo al 15% + nombre + ✓ cuadrado; detalle en bottom sheet)
     const btnAggHab = document.getElementById('btn-agregar-habito');
     const habitosOrdenados = [...habitosHoy].sort((a, b) => (a.estadoHoy === 'hecho' ? 1 : 0) - (b.estadoHoy === 'hecho' ? 1 : 0));
     const listaHabitos = document.getElementById('lista-habitos');
@@ -1268,7 +1280,9 @@ function render() {
 
     const renderHabitoCard = (h, autoInfo) => {
       const metaHab = h.metaId ? state.metas.find((m) => !m.deleted && m.id === h.metaId) : null;
-      const colorHab = COLOR_META_CSS[metaHab?.color] || 'var(--accent)';
+      const colorKeyH = metaHab?.color || 'blue';
+      const colorHab = COLOR_META_CSS[colorKeyH] || 'var(--accent)';
+      const bgHab = COLOR_META_BG15[colorKeyH] || 'rgba(59,130,246,0.15)';
 
       const card = document.createElement('article');
       card.dataset.habitoId = h.id;
@@ -1278,9 +1292,12 @@ function render() {
       mainRow.className = 'row-main';
 
       const ico = document.createElement('span');
-      ico.className = 'row-color-icon';
+      ico.className = 'svg-circle-badge';
+      ico.style.width = '36px';
+      ico.style.height = '36px';
+      ico.style.background = bgHab;
       ico.style.color = colorHab;
-      ico.innerHTML = metaHab?.icono || ICON_HABIT;
+      ico.innerHTML = metaHab ? iconoMetaSVG(metaHab) : ICON_HABIT;
 
       const textCol = document.createElement('div');
       textCol.className = 'row-text';
@@ -1451,6 +1468,14 @@ function crearContextoVistas() {
     obtenerPropuestasHoy,
     aceptarODescartarPropuesta,
     pedirSugerenciaIA,
+    editarEnPlan: (seccion = 'enfoque', metaId = null) => {
+      abrirEditorPlan(seccion, metaId, crearContextoVistas());
+      mostrarVista('plan');
+    },
+    abrirTrimestre: (idx = 0) => {
+      seleccionarTrimestre(idx);
+      mostrarVista('trimestre');
+    },
     estadoPlanActual: () =>
       estadoPlan({
         planAnual: state.planesAnuales.find((p) => !p.deleted) || null,
@@ -1528,8 +1553,10 @@ function reaccionarCelebracion(antes, fecha = fechaHoy(), extraVoto = '') {
     const { diasSemana, diaHoyIdx } = obtenerSemanaEstados(fecha);
     const nRacha = Math.max(1, despues.rachaActual);
     const tit = rachaSubio
-      ? `¡${nRacha} ${nRacha === 1 ? 'día' : 'días'} de racha!`
-      : '¡Roca cumplida!';
+      ? nRacha === 1
+        ? '¡Racha de 1 día!'
+        : `¡Racha de ${nRacha} días!`
+      : '¡Actividad principal cumplida!';
     mostrarCelebracionRacha({
       nombre: rachaSubio ? 'racha-llama' : 'roca-dia',
       titulo: tit,
@@ -1658,87 +1685,6 @@ function actualizarEstadoHabito(id, nuevoEstado, fecha = fechaHoy()) {
   sincronizar();
 }
 
-// Alta de tareas y hábitos desde bottom sheet (formularios dinámicos)
-
-// Bloque de foco irrepetible en la Roca
-const focoOverlayEl = document.getElementById('foco-overlay');
-const focoTimerEl = document.getElementById('foco-timer');
-const focoTandaEl = document.getElementById('foco-tanda');
-const focoTituloEl = document.getElementById('foco-titulo');
-const focoAccionesEl = document.getElementById('foco-acciones');
-const focoResultadoEl = document.getElementById('foco-resultado');
-
-function formatoTimerMMSS(ms) {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
-  const ss = String(totalSec % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
-}
-
-function detenerIntervalFoco() {
-  if (focoInterval) {
-    clearInterval(focoInterval);
-    focoInterval = null;
-  }
-}
-
-function cerrarFocoUI() {
-  detenerIntervalFoco();
-  focoActivo = null;
-  focoOverlayEl?.classList.add('hidden');
-}
-
-function finalizarBloqueFocoActual() {
-  if (!focoActivo) return;
-  detenerIntervalFoco();
-  const prev = obtenerRegistroDiaHoy();
-  const res = completarBloqueFoco(prev?.bloquesFoco || [], focoActivo.bloqueId, { ahora: Date.now() });
-  if (res.ok) actualizarRegistroDiaCampos({ bloquesFoco: res.bloques });
-  focoAccionesEl?.classList.add('hidden');
-  focoResultadoEl?.classList.remove('hidden');
-}
-
-function iniciarFocoRoca(tarea, duracionMin) {
-  const prev = obtenerRegistroDiaHoy();
-  const res = iniciarBloqueFoco(prev?.bloquesFoco || [], { duracionMin, ahora: Date.now() });
-  if (!res.ok) return;
-  actualizarRegistroDiaCampos({ bloquesFoco: res.bloques });
-  focoActivo = {
-    tareaId: tarea.id,
-    bloqueId: res.bloque.id,
-    finEn: Date.now() + res.bloque.duracionMin * 60 * 1000,
-  };
-  if (focoTandaEl) focoTandaEl.textContent = `Tanda ${res.bloque.tanda}`;
-  if (focoTituloEl) focoTituloEl.textContent = tarea.titulo;
-  focoAccionesEl?.classList.remove('hidden');
-  focoResultadoEl?.classList.add('hidden');
-  focoOverlayEl?.classList.remove('hidden');
-  const tick = () => {
-    if (!focoActivo) return;
-    const rest = focoActivo.finEn - Date.now();
-    if (focoTimerEl) focoTimerEl.textContent = formatoTimerMMSS(rest);
-    if (rest <= 0) finalizarBloqueFocoActual();
-  };
-  tick();
-  focoInterval = setInterval(tick, 1000);
-}
-
-document.getElementById('btn-foco-terminar')?.addEventListener('click', finalizarBloqueFocoActual);
-document.getElementById('btn-foco-salir')?.addEventListener('click', () => {
-  if (focoActivo) {
-    const prev = obtenerRegistroDiaHoy();
-    const res = interrumpirBloqueFoco(prev?.bloquesFoco || [], focoActivo.bloqueId, { ahora: Date.now() });
-    if (res.ok) actualizarRegistroDiaCampos({ bloquesFoco: res.bloques });
-  }
-  cerrarFocoUI();
-});
-document.getElementById('btn-foco-roca-si')?.addEventListener('click', () => {
-  const tId = focoActivo?.tareaId;
-  cerrarFocoUI();
-  if (tId) actualizarEstadoTarea(tId, 'hecha');
-});
-document.getElementById('btn-foco-roca-no')?.addEventListener('click', cerrarFocoUI);
-
 // Cierre del día (solo íconos + Prepará mañana)
 const RITUAL_OPCIONES = [
   { id: 'meditar', label: 'Meditar', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="M5 19c2-4 5-6 7-6s5 2 7 6"/><path d="M9 14l3-4 3 4"/></svg>' },
@@ -1843,47 +1789,46 @@ const AYUDA_POR_VISTA = {
   hoy: {
     titulo: 'Ayuda · Hoy',
     items: [
-      ['Anillo de colores', 'Cada color muestra cuánto avanzaste en esa meta hoy. Si avanzás en una sola meta, ves solo su color.'],
-      ['Roca y Bloque de foco', 'La Roca es tu prioridad principal del día. Podés iniciar una tanda bloqueada de 25 o 50 min; si salís antes, la tanda se cierra y arrancás otra.'],
-      ['Tu mínimo y racha flexible', 'En un día difícil usá tu versión mínima. Tenés 1 día de gracia por semana para no cortar la racha por un imprevisto.'],
-      ['Hábitos y 66 días', 'Cada hábito suma días hacia la automatización (~66 días). Al llegar se guarda en Hábitos graduados.'],
-      ['Modo noche y cierre', 'Después de tu hora de corte la pantalla atenúa colores y abre el cierre por íconos: ánimo (1–5), energía (1–3), ritual nocturno (meditar, escribir, lectura o ninguno) y hasta 3 preparativos para mañana.'],
+      ['Anillo de colores', 'Cada color muestra cuánto avanzaste en esa meta hoy.'],
+      ['Bloque de foco automático', 'Cuando estás dentro de uno de tus horarios configurados, Constancia se reemplaza automáticamente por el temporizador fijo del bloque. Marcá tus actividades a medida que las completes.'],
+      ['Racha flexible', 'Tenés 1 día de gracia por semana para que un imprevisto no corte tu constancia. En un día liviano alcanza con tu versión breve.'],
+      ['Hábitos y 66 días', 'Cada hábito suma días hacia su automatización (~66 días). Al llegar pasa a Hábitos graduados.'],
+      ['Cierre nocturno', 'Después de tu hora de corte podés registrar ánimo, energía, ritual nocturno y hasta 3 preparativos para mañana.'],
     ],
   },
   semana: {
     titulo: 'Ayuda · Semana',
     items: [
-      ['Indicadores diarios', '● Día cumplido · ◐ Cumplido con tu mínimo · ○ Pendiente · ┄ Día sin registro.'],
-      ['Días pasados', 'Podés marcar acciones que quedaron pendientes, pero lo ya marcado queda bloqueado para cuidar el historial.'],
+      ['Indicadores diarios', '● Día cumplido · ◐ Día liviano cumplido · ○ Pendiente.'],
+      ['Hábitos de la semana', 'Los 7 círculos muestran de lunes a domingo qué días cumpliste cada hábito.'],
     ],
   },
   trimestre: {
     titulo: 'Ayuda · Trimestre',
     items: [
-      ['Anillos mensuales', 'Muestran el avance del Mes 1 (S1–4), Mes 2 (S5–8) y Mes 3 (S9–12) con el color de tu meta.'],
-      ['Planilla mensual', 'Cada día muestra hasta 3 puntos de color según las metas activas; cuanto mayor fue el cumplimiento, más brillante se ve el punto.'],
-      ['Ruta vertical y revisión', 'La semana 13 es de revisión: cerrás el trimestre saliente y detallás el siguiente.'],
+      ['Checkpoints libres', 'Cada meta se divide en los checkpoints que definiste en tu orden propio, sin depender de semanas fijas.'],
+      ['Planilla mensual', 'Cada día muestra puntos de color según tu cumplimiento en las metas activas.'],
     ],
   },
   anio: {
     titulo: 'Ayuda · Año',
     items: [
-      ['Anillo del ciclo', 'Combina el avance de los 4 trimestres consecutivos (Q1 a Q4), cada uno pintado con el color de su meta.'],
-      ['Rueda de la vida', 'Podés ajustar del 1 al 10 cómo sentís cada área durante el año.'],
+      ['Anillo anual', 'Resume el avance de los 4 trimestres del ciclo, cada uno con el color de su meta.'],
+      ['Editar metas', 'Tocá el botón Editar para ajustar metas o checkpoints en Plan.'],
     ],
   },
   plan: {
     titulo: 'Ayuda · Plan',
     items: [
-      ['Asistente del año', 'Define áreas, 4 metas encadenadas Q1→Q4, tu identidad ("Soy alguien que…"), plan ante obstáculos, ruta semanal y tu mínimo.'],
-      ['Agenda del domingo', 'Ritual semanal de 5 pasos para cerrar la semana, procesar el Inbox (+) y repartir las acciones de la semana siguiente.'],
+      ['Resumen del plan', 'Muestra tu enfoque del año, tus áreas de vida, horarios configurados y las 4 metas trimestrales en grilla.'],
+      ['Editar mi plan', 'El botón inferior te permite volver a cualquier sección (enfoque, horarios, metas, checkpoints o actividades).'],
     ],
   },
   ajustes: {
     titulo: 'Ayuda · Ajustes',
     items: [
-      ['Sincronización', 'Pegá tu código secreto para sincronizar celular y PC en segundo plano y habilitar las acciones desde la notificación.'],
-      ['Notificaciones y modo noche', 'Elegí hasta 3 avisos de ritmo (Bloque de Roca, Hora de corte y Revisión del domingo). La hora de corte activa automáticamente el modo noche suave.'],
+      ['Guardado automático', 'En esta PC tus datos se guardan automáticamente sin necesitar código. Si conectás otro dispositivo, pegá aquí tu código de sincronización.'],
+      ['Notificaciones y cierre', 'Elegí tus horarios de aviso y la hora de corte para el modo noche suave.'],
       ['iPhone (iOS 16.4+)', 'Para recibir notificaciones en iPhone tocá Compartir y "Agregar a pantalla de inicio", y abrí la app desde ahí.'],
     ],
   },
@@ -2111,3 +2056,6 @@ actualizarEstadoRed();
 actualizarVisibilidadToken();
 if (leerToken()) enviarTokenASW(leerToken());
 sincronizar();
+setInterval(() => {
+  if (vistaActual === 'hoy') renderTarjetaCentralHoy(fechaHoy());
+}, 30_000);

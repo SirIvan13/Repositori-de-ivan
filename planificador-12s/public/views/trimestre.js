@@ -1,22 +1,29 @@
 import {
   agendarEventoPaso,
-  estadoPretemporada,
+  calcularCumplimiento,
+  esHabitoCopiaDeMeta,
   inferirTrimestre,
   intensidadMensualDia,
   progresoMes,
+  progresoMeta,
   progresoPaso,
-  semanaDelTrimestre,
   trimestreDetallable,
   trimestresConsecutivos,
-  valorActualDerivadoMeta,
 } from '/domain/reglas.js';
-import { renderEditorRuta } from '/views/plan.js';
-import { COLOR_META_CSS, abrirBottomSheet, lanzarConfeti, renderAnilloSegmentadoSVG } from '/fx.js';
+import { COLOR_META_BG15, COLOR_META_CSS, abrirBottomSheet, lanzarConfeti, renderAnilloSegmentadoSVG } from '/fx.js';
+import { ICON_EDIT, iconoMetaSVG } from '/icons.js';
 
 let trimestreSelIdx = null;
 let mesPlanillaIdx = null;
-let editandoRutaEnTrimestre = false;
 let nodoExpandidoId = null;
+
+export function seleccionarTrimestre(idx) {
+  const n = Number(idx);
+  if (Number.isInteger(n) && n >= 0 && n <= 3) {
+    trimestreSelIdx = n;
+    nodoExpandidoId = null;
+  }
+}
 
 function sumarDiasISO(fechaStr, dias) {
   const d = new Date(`${fechaStr}T12:00:00`);
@@ -24,7 +31,7 @@ function sumarDiasISO(fechaStr, dias) {
   return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
-function ringMesHTML(pct, label, sub, color = 'blue') {
+function ringMesHTML(pct, label, color = 'blue') {
   const val = pct === null || pct === undefined ? null : Math.min(100, Math.max(0, pct));
   const segs = val !== null && val > 0 ? [{ color, fraccion: val / 100 }] : [];
   return `
@@ -32,10 +39,17 @@ function ringMesHTML(pct, label, sub, color = 'blue') {
       <div class="ring-sm">
         ${renderAnilloSegmentadoSVG({ size: 72, strokeWidth: 7, porcentaje: val, segmentos: segs })}
       </div>
-      <div class="item-title" style="font-size:14px;">${label}</div>
-      <div class="muted">${sub}</div>
+      <div class="item-title" style="font-size:14px;font-weight:600;">${label}</div>
     </div>
   `;
+}
+
+function progresoMesPorCalendario(ctx, anio, mesIdx0) {
+  const pref = `${anio}-${String(mesIdx0 + 1).padStart(2, '0')}-`;
+  const tareasMes = ctx.state.tareas.filter((t) => !t.deleted && String(t.fecha || '').startsWith(pref));
+  if (tareasMes.length === 0) return null;
+  const c = calcularCumplimiento({ tareas: tareasMes, habitos: [] });
+  return c.porcentaje;
 }
 
 export function renderTrimestre(ctx) {
@@ -46,8 +60,6 @@ export function renderTrimestre(ctx) {
   const plan = (ctx.state.planesAnuales || []).find((p) => !p.deleted) || null;
   const trimDet = trimestreDetallable(new Date());
   const slots = trimestresConsecutivos(plan?.inicio || trimDet);
-  const pre = estadoPretemporada(plan, new Date());
-  const semInfo = semanaDelTrimestre(new Date());
 
   if (trimestreSelIdx === null || trimestreSelIdx < 0 || trimestreSelIdx > 3) {
     const idxAct = slots.findIndex((s) => s.anio === trimDet.anio && s.trimestre === trimDet.trimestre);
@@ -66,16 +78,19 @@ export function renderTrimestre(ctx) {
     metasActivas.find((m) => (m.trimestre || inferirTrimestre(m.fechaFin)) === trimestreSel) ||
     null;
 
-  // Selector de 4 trimestres consecutivos con año real
+  // Selector de 4 trimestres + botón discreto Editar
+  const topBarQ = document.createElement('div');
+  topBarQ.className = 'section-head';
+  topBarQ.style.marginBottom = '12px';
+
   const navQ = document.createElement('div');
   navQ.className = 'actions';
-  navQ.style.marginBottom = '16px';
+  navQ.style.flex = '1';
   slots.forEach((s, idx) => {
     const b = ctx.crearBotonSimple(
       `Q${s.trimestre} '${String(s.anio).slice(2)}`,
       () => {
         trimestreSelIdx = idx;
-        editandoRutaEnTrimestre = false;
         nodoExpandidoId = null;
         ctx.render();
       },
@@ -84,133 +99,89 @@ export function renderTrimestre(ctx) {
     b.style.flex = '1';
     navQ.appendChild(b);
   });
-  root.appendChild(navQ);
 
-  if (editandoRutaEnTrimestre && meta) {
-    renderEditorRuta(root, ctx, meta.id, () => {
-      editandoRutaEnTrimestre = false;
-      ctx.render();
-    });
-    return;
-  }
+  const btnEd = document.createElement('button');
+  btnEd.type = 'button';
+  btnEd.className = 'btn-sm btn-edit-view';
+  btnEd.innerHTML = `${ICON_EDIT}<span>Editar</span>`;
+  btnEd.addEventListener('click', () => {
+    if (typeof ctx.editarEnPlan === 'function') ctx.editarEnPlan('checkpoints', meta?.id || null);
+    else ctx.mostrarVista('plan');
+  });
+
+  topBarQ.append(navQ, btnEd);
+  root.appendChild(topBarQ);
 
   if (!meta) {
     const cardEmpty = document.createElement('article');
     cardEmpty.className = 'card';
     cardEmpty.innerHTML = `
-      <h2>Q${slotSel.trimestre} ${slotSel.anio} sin meta activa</h2>
-      <p class="muted">Armala en menos de 3 minutos desde el asistente.</p>
+      <h2>Trimestre ${slotSel.trimestre} (${slotSel.anio})</h2>
+      <p class="muted" style="margin:6px 0 12px;">Todavía no definiste una meta para este trimestre.</p>
     `;
     cardEmpty.appendChild(
-      ctx.crearBotonSimple('Armar plan en Plan', () => ctx.mostrarVista('plan'), 'primary')
+      ctx.crearBotonSimple('Configurar en Plan', () => ctx.editarEnPlan?.('metas') || ctx.mostrarVista('plan'), 'primary')
     );
     root.appendChild(cardEmpty);
     return;
   }
 
-  // Encabezado meta + métrica derivada + número gigante
-  const derivado = valorActualDerivadoMeta(meta, ctx.state.pasosRuta, ctx.state.tareas);
-  const ajusteActual = Number(meta.ajusteManual) || 0;
-  const esSemPre = pre.enPretemporada && slotSel.anio === pre.inicio.anio && slotSel.trimestre === pre.inicio.trimestre;
-  const pillSemTxt = esSemPre ? 'Pretemporada' : `Sem ${semInfo.semana}/12`;
+  const progM = progresoMeta(meta, ctx.state.pasosRuta, ctx.state.tareas);
+  const colorMeta = meta.color || 'blue';
+  const pasosMetaAll = ctx.state.pasosRuta.filter((p) => !p.deleted && p.estado !== 'movido' && p.metaId === meta.id);
+  const checkpointsDone = pasosMetaAll.filter((p) => p.estado === 'hecho').length;
 
+  // Tarjeta limpia de progreso de la meta trimestral
   const cardHead = document.createElement('article');
   cardHead.className = 'card';
   cardHead.innerHTML = `
     <div class="section-head">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-        <span class="goal-badge goal-${meta.color || 'blue'}">${meta.icono || '🎯'} Q${slotSel.trimestre} ${slotSel.anio}</span>
-        <h2>${meta.titulo}</h2>
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+        <span class="svg-circle-badge" style="width:40px;height:40px;border-radius:12px;background:${COLOR_META_BG15[colorMeta]};color:${COLOR_META_CSS[colorMeta]};">${iconoMetaSVG(meta)}</span>
+        <div style="min-width:0;">
+          <div class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Trimestre ${slotSel.trimestre} · ${slotSel.anio}</div>
+          <h2 style="margin-top:2px;">${meta.titulo}</h2>
+        </div>
       </div>
-      <span class="pill acc">${pillSemTxt}</span>
+      <span class="pill acc">${progM.porcentaje}%</span>
     </div>
-    <div class="stat-giant" style="margin:6px 0;">${derivado}/${meta.valorObjetivo}</div>
-    <div class="habito-regla">${meta.metricaNombre}</div>
-    ${meta.resultadoFinal ? `<div class="muted">Resultado esperado: ${meta.resultadoFinal}</div>` : ''}
+    <div class="bar" style="margin:10px 0 6px;"><div class="bar-fill" style="width:${progM.porcentaje}%;background:${COLOR_META_CSS[colorMeta]};"></div></div>
+    <div class="muted">${pasosMetaAll.length > 0 ? `${checkpointsDone} de ${pasosMetaAll.length} checkpoints completados` : `${progM.valorActual}/${meta.valorObjetivo} ${meta.metricaNombre}`}</div>
   `;
-  const actMeta = document.createElement('div');
-  actMeta.className = 'actions';
-  actMeta.style.marginTop = '8px';
-  actMeta.append(
-    ctx.crearBotonSimple('+1 corrección', () =>
-      ctx.guardarEnColeccion('metas', { ...meta, ajusteManual: ajusteActual + 1, valorActual: derivado + 1 })
-    ),
-    ctx.crearBotonSimple('-1 corrección', () =>
-      ctx.guardarEnColeccion('metas', { ...meta, ajusteManual: ajusteActual - 1, valorActual: Math.max(0, derivado - 1) })
-    ),
-    ctx.crearBotonSimple('Editar ruta', () => {
-      editandoRutaEnTrimestre = true;
-      ctx.render();
-    }),
-    ctx.crearBotonSimple('Identidad y plan', () => {
-      abrirBottomSheet({
-        titulo: 'Identidad y plan ante obstáculos',
-        renderBody: (body, cerrar) => {
-          const f = document.createElement('form');
-          f.className = 'stack';
-          const idVal = meta.identidad || '';
-          const obsVal = meta.woop?.obstaculo || '';
-          const planVal = meta.woop?.planSiEntonces || '';
-          f.innerHTML = `
-            <label class="field"><span class="field-label">Soy alguien que… (identidad)</span>
-            <input name="identidad" type="text" placeholder="Ej. Una persona constante" value="${idVal}" /></label>
-            <label class="field"><span class="field-label">Obstáculo frecuente</span>
-            <input name="obstaculo" type="text" placeholder="Ej. Llego cansado a la tarde" value="${obsVal}" /></label>
-            <label class="field"><span class="field-label">Si pasa eso, entonces…</span>
-            <input name="plan" type="text" placeholder="Ej. Hago 1 unidad antes de sentarme" value="${planVal}" /></label>
-            <button class="primary" type="submit">Guardar</button>
-          `;
-          f.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const identidad = f.identidad.value.trim();
-            const obs = f.obstaculo.value.trim();
-            const plan = f.plan.value.trim();
-            cerrar();
-            ctx.guardarEnColeccion('metas', {
-              ...meta,
-              identidad,
-              woop: obs || plan ? { obstaculo: obs, planSiEntonces: plan } : null,
-            });
-          });
-          body.appendChild(f);
-        },
-      });
-    })
-  );
-  cardHead.appendChild(actMeta);
   root.appendChild(cardHead);
 
-  // 3 círculos de mes segmentados con color de la meta (sem 1-4, 5-8, 9-12)
-  const m1 = progresoMes({ mes: 1, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas });
-  const m2 = progresoMes({ mes: 2, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas });
-  const m3 = progresoMes({ mes: 3, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas });
-  const colorMeta = meta.color || 'blue';
+  // 3 meses pulidos con nombre real del mes
+  const NOMBRES_MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const mBase = (slotSel.trimestre - 1) * 3;
+  const m1P = progresoMes({ mes: 1, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas }).porcentaje ?? progresoMesPorCalendario(ctx, slotSel.anio, mBase);
+  const m2P = progresoMes({ mes: 2, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas }).porcentaje ?? progresoMesPorCalendario(ctx, slotSel.anio, mBase + 1);
+  const m3P = progresoMes({ mes: 3, metaId: meta.id, pasos: ctx.state.pasosRuta, tareas: ctx.state.tareas }).porcentaje ?? progresoMesPorCalendario(ctx, slotSel.anio, mBase + 2);
+
   const cardMeses = document.createElement('article');
   cardMeses.className = 'card months-grid';
   cardMeses.innerHTML =
-    ringMesHTML(m1.porcentaje, 'Mes 1', 'sem 1–4', colorMeta) +
-    ringMesHTML(m2.porcentaje, 'Mes 2', 'sem 5–8', colorMeta) +
-    ringMesHTML(m3.porcentaje, 'Mes 3', 'sem 9–12', colorMeta);
+    ringMesHTML(m1P, NOMBRES_MES[mBase], colorMeta) +
+    ringMesHTML(m2P, NOMBRES_MES[mBase + 1], colorMeta) +
+    ringMesHTML(m3P, NOMBRES_MES[mBase + 2], colorMeta);
   root.appendChild(cardMeses);
 
-  // Planilla mensual: hasta 3 colores por día con brillo proporcional al cumplimiento
+  // Planilla mensual: puntos de color por cumplimiento
   const hoyISO = ctx.hoy();
   if (mesPlanillaIdx === null || mesPlanillaIdx < 0 || mesPlanillaIdx > 2) {
     const mesActualIdx = new Date().getMonth() % 3;
     mesPlanillaIdx = slotSel.trimestre === trimDet.trimestre ? mesActualIdx : 0;
   }
-  const mesNum0 = (slotSel.trimestre - 1) * 3 + mesPlanillaIdx;
-  const NOMBRES_MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const mesNum0 = mBase + mesPlanillaIdx;
   const cardPlanilla = document.createElement('article');
   cardPlanilla.className = 'card';
   const headPl = document.createElement('div');
   headPl.className = 'section-head';
-  headPl.innerHTML = `<h2 class="section-label">Planilla mensual · ${NOMBRES_MES[mesNum0]} ${slotSel.anio}</h2>`;
+  headPl.innerHTML = `<h2 class="section-label">${NOMBRES_MES[mesNum0]} ${slotSel.anio}</h2>`;
   const mesTabs = document.createElement('div');
   mesTabs.className = 'actions-nowrap';
-  ['M1', 'M2', 'M3'].forEach((lbl, idxM) => {
+  [0, 1, 2].forEach((idxM) => {
     mesTabs.appendChild(
-      ctx.crearBotonSimple(lbl, () => {
+      ctx.crearBotonSimple(NOMBRES_MES[mBase + idxM].slice(0, 3), () => {
         mesPlanillaIdx = idxM;
         ctx.render();
       }, idxM === mesPlanillaIdx ? 'star-active' : '')
@@ -234,7 +205,7 @@ export function renderTrimestre(ctx) {
     calGrid.appendChild(emptyC);
   }
   const diasEnMes = new Date(Date.UTC(slotSel.anio, mesNum0 + 1, 0)).getUTCDate();
-  const habitosAll = ctx.state.habitos.filter((h) => !h.deleted);
+  const habitosAll = ctx.state.habitos.filter((h) => !h.deleted && !esHabitoCopiaDeMeta(h, metasActivas));
   for (let d = 1; d <= diasEnMes; d++) {
     const fISO = `${slotSel.anio}-${String(mesNum0 + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const tDia = ctx.state.tareas.filter((t) => !t.deleted && t.fecha === fISO);
@@ -252,7 +223,7 @@ export function renderTrimestre(ctx) {
       const dot = document.createElement('span');
       dot.className = 'month-dot';
       dot.style.background = COLOR_META_CSS[p.color] || 'var(--accent)';
-      dot.style.opacity = (0.18 + 0.82 * (Number(p.brillo) || 0)).toFixed(2);
+      dot.style.opacity = (0.22 + 0.78 * (Number(p.brillo) || 0)).toFixed(2);
       dots.appendChild(dot);
     }
     cell.appendChild(dots);
@@ -261,19 +232,18 @@ export function renderTrimestre(ctx) {
   cardPlanilla.append(headPl, calGrid);
   root.appendChild(cardPlanilla);
 
-  // Ruta vertical S1-S12 + eventos + S13 revisión
-  const pasosMeta = ctx.state.pasosRuta.filter((p) => !p.deleted && p.metaId === meta.id);
-  const semanales = pasosMeta
-    .filter((p) => p.tipo !== 'evento')
-    .sort((a, b) => Number(a.semana) - Number(b.semana));
-  const eventos = pasosMeta.filter((p) => p.tipo === 'evento');
+  // Ruta vertical de checkpoints libres del usuario (orden 1..N) + legado si hubiera
+  const pasosLista = ctx.state.pasosRuta
+    .filter((p) => !p.deleted && p.estado !== 'movido' && p.metaId === meta.id && p.tipo !== 'evento')
+    .sort((a, b) => (a.orden || a.semana || 99) - (b.orden || b.semana || 99));
+  const eventos = ctx.state.pasosRuta.filter((p) => !p.deleted && p.metaId === meta.id && p.tipo === 'evento');
 
   const msgAgenda = document.createElement('div');
   msgAgenda.className = 'msg';
 
   const secRuta = document.createElement('div');
   secRuta.className = 'section-block';
-  secRuta.innerHTML = '<div class="section-head"><h2 class="section-label">Ruta del trimestre</h2></div>';
+  secRuta.innerHTML = '<div class="section-head"><h2 class="section-label">Checkpoints hacia tu meta</h2></div>';
 
   const routeList = document.createElement('div');
   routeList.className = 'route-zigzag';
@@ -283,38 +253,23 @@ export function renderTrimestre(ctx) {
   routeList.appendChild(svgConn);
   const nodoBtns = [];
 
-  if (semanales.length === 0 && eventos.length === 0) {
+  if (pasosLista.length === 0 && eventos.length === 0) {
     const empty = document.createElement('article');
     empty.className = 'card';
-    empty.innerHTML = `<div class="item-title">Sin pasos semanales todavía</div><div class="muted" style="margin:6px 0 10px;">Agregá pasos o usá el generador desde Plan.</div>`;
-    if (Array.isArray(meta.hitos) && meta.hitos.length > 0) {
-      const ul = document.createElement('div');
-      ul.className = 'submeta-list';
-      meta.hitos.forEach((h, i) => {
-        const div = document.createElement('div');
-        div.className = 'muted';
-        div.textContent = `Mes ${i + 1}: ${h.titulo} ${h.completado ? '✓' : ''}`;
-        ul.appendChild(div);
-      });
-      empty.appendChild(ul);
-    }
-    empty.appendChild(ctx.crearBotonSimple('Editar ruta', () => {
-      editandoRutaEnTrimestre = true;
-      ctx.render();
-    }, 'primary'));
+    empty.innerHTML = `<div class="item-title">Sin checkpoints todavía</div><div class="muted" style="margin:6px 0 10px;">Agregalos desde Editar para armar tu camino paso a paso.</div>`;
+    empty.appendChild(ctx.crearBotonSimple('Editar checkpoints', () => ctx.editarEnPlan?.('checkpoints', meta.id), 'primary'));
     routeList.appendChild(empty);
   }
 
   const zzPattern = [0, 1, 2, 1, 0, 5, 6, 5];
-  semanales.forEach((p, idxP) => {
+  const primerPendienteId = pasosLista.find((x) => x.estado !== 'hecho' && progresoPaso(x, ctx.state.tareas).porcentaje < 100)?.id || null;
+
+  pasosLista.forEach((p, idxP) => {
     const prog = progresoPaso(p, ctx.state.tareas);
     const done = p.estado === 'hecho' || prog.porcentaje >= 100;
-    const isNow =
-      !done &&
-      ((esSemPre && Number(p.semana) === 1) ||
-        (!esSemPre && Number(p.semana) === semInfo.semana && slotSel.trimestre === semInfo.trimestre && slotSel.anio === semInfo.anio));
-    const isMoved = Boolean(p.origenSemana && p.origenSemana !== p.semana);
+    const isNow = !done && p.id === primerPendienteId;
     const expandido = nodoExpandidoId ? nodoExpandidoId === p.id : isNow;
+    const labelBadge = p.tipo === 'checkpoint' ? String(p.orden || idxP + 1) : `S${p.semana}`;
 
     const item = document.createElement('div');
     item.className = 'route-zigzag-item';
@@ -324,10 +279,10 @@ export function renderTrimestre(ctx) {
 
     const badgeBtn = document.createElement('button');
     badgeBtn.type = 'button';
-    badgeBtn.className = `duolingo-node ${done ? 'done' : isNow ? 'now' : ''} ${isMoved ? 'moved' : ''}`;
-    badgeBtn.textContent = done ? '✓' : `S${p.semana}`;
+    badgeBtn.className = `duolingo-node ${done ? 'done' : isNow ? 'now' : ''}`;
+    badgeBtn.textContent = done ? '✓' : labelBadge;
     badgeBtn.setAttribute('aria-expanded', expandido ? 'true' : 'false');
-    badgeBtn.setAttribute('aria-label', `Semana ${p.semana}: ${p.titulo}`);
+    badgeBtn.setAttribute('aria-label', `${p.titulo}`);
     badgeBtn.addEventListener('click', () => {
       nodoExpandidoId = nodoExpandidoId === p.id ? '__none__' : p.id;
       ctx.render();
@@ -335,9 +290,9 @@ export function renderTrimestre(ctx) {
 
     const miniLbl = document.createElement('div');
     miniLbl.className = 'muted';
-    miniLbl.style.fontWeight = '700';
+    miniLbl.style.fontWeight = '600';
     miniLbl.style.textAlign = 'center';
-    miniLbl.textContent = `${p.titulo} (${prog.hechas}/${prog.total})`;
+    miniLbl.textContent = p.titulo;
 
     nodeWrap.append(badgeBtn, miniLbl);
     item.appendChild(nodeWrap);
@@ -349,28 +304,12 @@ export function renderTrimestre(ctx) {
       card.style.width = '100%';
       card.innerHTML = `
         <div class="section-head" style="margin-bottom:4px;">
-          <b>S${p.semana} · ${p.titulo}</b>
-          <span class="pill ${isNow ? 'acc' : ''}">${prog.hechas}/${prog.total}</span>
+          <b>${labelBadge}. ${p.titulo}</b>
+          <span class="pill ${done ? 'ok' : isNow ? 'acc' : ''}">${done ? 'Completado' : 'Pendiente'}</span>
         </div>
-        <div class="bar ${done ? 'ok' : ''}"><div class="bar-fill" style="width:${prog.porcentaje}%"></div></div>
       `;
 
-      const metaTags = [];
-      if (p.variante && !String(p.titulo || '').toLowerCase().includes(String(p.variante).toLowerCase())) {
-        metaTags.push(p.variante);
-      }
-      if (isMoved) metaTags.push(`movido de S${p.origenSemana}`);
-      if (metaTags.length > 0) {
-        const tagEl = document.createElement('div');
-        tagEl.className = 'muted';
-        tagEl.textContent = metaTags.join(' · ');
-        card.appendChild(tagEl);
-      }
-
       if (Array.isArray(p.submetas) && p.submetas.length > 0) {
-        const det = document.createElement('details');
-        det.className = 'collapsible';
-        det.innerHTML = `<summary>Submetas (${p.submetas.filter((s) => s.hecha).length}/${p.submetas.length})</summary>`;
         const subWrap = document.createElement('div');
         subWrap.className = 'submeta-list';
         p.submetas.forEach((s, idx) => {
@@ -384,14 +323,13 @@ export function renderTrimestre(ctx) {
           });
           subWrap.appendChild(btn);
         });
-        det.appendChild(subWrap);
-        card.appendChild(det);
+        card.appendChild(subWrap);
       }
 
       const rowAct = document.createElement('div');
       rowAct.className = 'actions';
       rowAct.append(
-        ctx.crearBotonSimple(done ? 'Reabrir' : 'Marcar hecho', () => {
+        ctx.crearBotonSimple(done ? 'Marcar pendiente' : 'Completar checkpoint', () => {
           if (!done) lanzarConfeti(850);
           ctx.guardarEnColeccion('pasosRuta', { ...p, estado: done ? 'pendiente' : 'hecho' });
         }, done ? '' : 'primary')
@@ -403,7 +341,6 @@ export function renderTrimestre(ctx) {
     routeList.appendChild(item);
   });
 
-  // Botones/chips separados para eventos (fuera del camino principal)
   if (eventos.length > 0) {
     const evBar = document.createElement('div');
     evBar.className = 'actions';
@@ -411,7 +348,7 @@ export function renderTrimestre(ctx) {
     for (const ev of eventos) {
       const prog = progresoPaso(ev, ctx.state.tareas);
       const chip = ctx.crearBotonSimple(`+ Registrar ${ev.titulo.toLowerCase()} (${prog.hechas}/${prog.total})`, () => {
-        const hoyISO = ctx.hoy();
+        const hoyStr = ctx.hoy();
         abrirBottomSheet({
           titulo: ev.titulo,
           renderBody: (body, cerrar) => {
@@ -433,21 +370,10 @@ export function renderTrimestre(ctx) {
             };
             const wrap = document.createElement('div');
             wrap.className = 'stack';
-            if (Array.isArray(ev.submetas) && ev.submetas.length > 0) {
-              const ul = document.createElement('div');
-              ul.className = 'submeta-list';
-              for (const s of ev.submetas) {
-                const line = document.createElement('div');
-                line.className = 'muted';
-                line.textContent = `○ ${s.titulo}`;
-                ul.appendChild(line);
-              }
-              wrap.appendChild(ul);
-            }
             const grid = document.createElement('div');
             grid.className = 'chips-grid';
             for (let d = 0; d < 10; d++) {
-              const fISO = sumarDiasISO(hoyISO, d);
+              const fISO = sumarDiasISO(hoyStr, d);
               const dt = new Date(`${fISO}T12:00:00Z`);
               const lbl = d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : `${['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][dt.getUTCDay()]} ${fISO.slice(5)}`;
               const cBtn = document.createElement('button');
@@ -467,13 +393,13 @@ export function renderTrimestre(ctx) {
     secRuta.appendChild(evBar);
   }
 
-  // Nodo final del camino = OBJETIVO REAL (nunca un evento)
+  // Nodo final = OBJETIVO REAL
   const itemFin = document.createElement('div');
   itemFin.className = 'route-zigzag-item';
   const nodeWrapFin = document.createElement('div');
   nodeWrapFin.className = 'duolingo-node-wrap zz-s0';
   const nodeFin = document.createElement('span');
-  nodeFin.className = `duolingo-node ${derivado >= (Number(meta.valorObjetivo) || 1) ? 'done' : 'now'}`;
+  nodeFin.className = `duolingo-node ${progM.porcentaje >= 100 ? 'done' : 'now'}`;
   nodeFin.textContent = '🏆';
   const lblFin = document.createElement('div');
   lblFin.className = 'item-title';
@@ -504,19 +430,4 @@ export function renderTrimestre(ctx) {
 
   secRuta.append(routeList, msgAgenda);
   root.appendChild(secRuta);
-
-  // S13 Revisión de trimestre (tarjeta aparte debajo de la ruta)
-  const card13 = document.createElement('article');
-  card13.className = 'row-card';
-  card13.style.marginTop = '12px';
-  if (semInfo.esRevision && slotSel.trimestre === semInfo.trimestre) {
-    card13.style.borderColor = 'var(--accent)';
-  }
-  card13.innerHTML = `
-    <div class="section-head" style="margin-bottom:0;">
-      <b>S13 · Revisión de trimestre</b>
-      <span class="pill">Cierre</span>
-    </div>
-  `;
-  root.appendChild(card13);
 }

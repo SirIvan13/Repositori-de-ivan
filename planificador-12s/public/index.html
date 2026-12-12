@@ -3,9 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0B0B0C" />
+  <meta name="theme-color" content="#0B101B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>Planificador 12S — Hoy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
@@ -13,7 +16,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <span id="topbar-racha" class="racha-pill streak-hot" aria-label="Racha">🔥 0</span>
+      <div id="topbar-fecha" class="topbar-fecha"></div>
       <h1 id="titulo-vista">Hoy</h1>
     </div>
     <div class="topbar-right">
@@ -54,14 +57,19 @@
       <div id="hoy-week-strip" class="week-strip" aria-label="Días de la semana"></div>
 
       <article id="hoy-progress-card" class="progress-block" aria-label="Progreso del día">
+        <div id="hoy-hero-left" class="hero-left"></div>
         <div id="hoy-ring-wrap" class="ring-wrap hero-ring"></div>
-        <div id="hoy-hero-metrics" class="hero-metrics"></div>
+        <div id="hoy-hero-right" class="hero-right"></div>
       </article>
 
       <article id="hoy-heatmap-card" class="heatmap-card" aria-label="Constancia"></article>
 
       <div id="hoy-sections" class="hoy-sections">
-        <section id="sec-roca" data-sec="roca" class="section-block" aria-label="Roca">
+        <section id="sec-roca" data-sec="roca" class="section-block" aria-label="Actividades de hoy">
+          <div class="section-head">
+            <h2 class="section-label">Actividades de hoy</h2>
+            <button id="btn-agregar-actividad" class="btn-sm" type="button">+ Agregar</button>
+          </div>
           <div id="lista-roca" class="cards-stack"></div>
 
           <article id="hoy-propuesta" class="card propuesta-enter hidden" aria-label="Sugerencia" style="margin-top:12px;">
@@ -74,14 +82,6 @@
               <button id="btn-descartar-propuesta" class="secondary" type="button">Descartar</button>
             </div>
           </article>
-        </section>
-
-        <section id="sec-bloque-tarde" data-sec="bloque_tarde" class="section-block" aria-label="Tarde">
-          <div class="section-head">
-            <h2 class="section-label">Tarde</h2>
-            <button id="btn-agregar-tarde" class="btn-sm" type="button">+ Agregar</button>
-          </div>
-          <div id="lista-tareas" class="cards-stack"></div>
         </section>
 
         <section id="sec-habitos" data-sec="habitos" class="section-block" aria-label="Hábitos">
@@ -159,9 +159,10 @@
           <span id="sync-estado" class="muted">local</span>
         </div>
         <div id="token-aviso-ajustes" class="muted hidden" style="margin-bottom:8px;">
-          Falta el código para sincronizar entre dispositivos.
+          El servidor remoto requiere un código de sincronización.
         </div>
-        <label for="input-token-ajustes" class="muted" style="display:block; margin:8px 0;">Código de sincronización:</label>
+        <div class="muted" style="margin-bottom:8px;">Guardado automático en esta PC. El código solo hace falta para conectar otro dispositivo.</div>
+        <label for="input-token-ajustes" class="muted" style="display:block; margin:8px 0;">Código de sincronización (opcional en local):</label>
         <div class="row-form" style="margin-top:0; margin-bottom:8px;">
           <input id="input-token-ajustes" type="password" placeholder="Tu código secreto..." />
           <button id="btn-guardar-token-ajustes" class="primary" type="button">Guardar</button>
@@ -171,14 +172,14 @@
 
       <article class="card">
         <h2>Notificaciones diarias</h2>
-        <p class="muted" style="margin-bottom:12px;">Hasta 3 avisos de ritmo + horarios por hábito.</p>
+        <p class="muted" style="margin-bottom:12px;">Hasta 3 avisos diarios y horarios por hábito.</p>
         <div class="stack" style="margin-bottom:12px;">
           <div class="nlm-row">
             <label class="toggle-row" style="flex:1; min-height:44px;">
-              <span>Bloque de Roca</span>
-              <input id="nlm-roca-activo" type="checkbox" checked aria-label="Activar aviso de Bloque de Roca" />
+              <span>Aviso de la mañana</span>
+              <input id="nlm-roca-activo" type="checkbox" checked aria-label="Activar aviso de la mañana" />
             </label>
-            <input id="nlm-roca-hora" type="time" value="08:30" aria-label="Hora de Bloque de Roca" />
+            <input id="nlm-roca-hora" type="time" value="08:30" aria-label="Hora de aviso de la mañana" />
           </div>
           <div class="nlm-row">
             <label class="toggle-row" style="flex:1; min-height:44px;">
@@ -242,23 +243,6 @@
         <span>Año</span>
       </button>
     </nav>
-  </div>
-
-  <div id="foco-overlay" class="foco-overlay hidden" role="dialog" aria-modal="true" aria-label="Bloque de foco">
-    <div class="foco-panel">
-      <div id="foco-tanda" class="pill acc">Tanda 1</div>
-      <h2 id="foco-titulo" style="text-align:center;">Roca</h2>
-      <div id="foco-timer" class="foco-timer" aria-live="off">25:00</div>
-      <div id="foco-acciones" class="stack" style="width:100%;">
-        <button id="btn-foco-terminar" class="primary" type="button">Terminé el bloque</button>
-        <button id="btn-foco-salir" class="secondary" type="button">Salir (no se recupera)</button>
-      </div>
-      <div id="foco-resultado" class="stack hidden" style="width:100%;">
-        <div class="item-title" style="text-align:center;">¿Completaste la Roca?</div>
-        <button id="btn-foco-roca-si" class="primary" type="button">Sí, completé la Roca</button>
-        <button id="btn-foco-roca-no" class="secondary" type="button">Avancé, sigo después</button>
-      </div>
-    </div>
   </div>
 
   <div id="bottom-sheet-backdrop" class="bottom-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bottom-sheet-title">

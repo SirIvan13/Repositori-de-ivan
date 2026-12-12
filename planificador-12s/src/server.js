@@ -99,8 +99,14 @@ export function createApp({
   app.use('/domain', express.static(path.join(ROOT_DIR, 'src', 'domain')));
   app.use(express.static(path.join(ROOT_DIR, 'public')));
 
+  function esPeticionLocal(req) {
+    const ip = String(req.ip || req.socket?.remoteAddress || '');
+    return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  }
+
   function requireSyncToken(req, res, next) {
     if (!syncToken) {
+      if (esPeticionLocal(req)) return next();
       return res.status(401).json({ error: 'SYNC_TOKEN no configurado en el servidor.' });
     }
     const auth = req.headers.authorization || '';
@@ -112,7 +118,7 @@ export function createApp({
   }
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, etapa: '3-sync-y-push-real' });
+    res.json({ ok: true, etapa: 'v4-modelo-y-diseno', requiereToken: Boolean(syncToken) });
   });
 
   app.get('/api/push/vapid-public-key', (_req, res) => {

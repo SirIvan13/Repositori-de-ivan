@@ -547,14 +547,15 @@ export function validarMeta12S(metasExistentes = [], {
 export const validarMetaTrimestral = validarMeta12S;
 
 /**
- * RN003 (V3.1): Valida un PasoRuta ('semanal' | 'evento').
- * Los eventos no tienen semana y no consumen el límite de 3 acciones semanales.
+ * V3.1 / V4: Valida un PasoRuta ('semanal' | 'evento' | 'checkpoint').
+ * Los eventos y checkpoints libres no tienen semana fija y no consumen el límite de 3 acciones semanales.
  */
 export function validarPasoRuta(pasosExistentes = [], {
   id,
   metaId,
   tipo = 'semanal',
   semana = null,
+  orden = null,
   origenSemana = null,
   titulo,
   cantidadObjetivo = 1,
@@ -565,14 +566,14 @@ export function validarPasoRuta(pasosExistentes = [], {
   estado = 'pendiente',
 }) {
   const tituloLimpio = (titulo || '').trim();
-  const tipoVal = tipo === 'evento' ? 'evento' : tipo === 'semanal' ? 'semanal' : null;
+  const tipoVal = ['semanal', 'evento', 'checkpoint'].includes(tipo) ? tipo : null;
   const cantNum = Number(cantidadObjetivo);
 
   if (!metaId) {
     return { ok: false, codigo: 'PASO_INVALIDO', error: 'El paso debe pertenecer a una meta.' };
   }
   if (!tipoVal) {
-    return { ok: false, codigo: 'PASO_INVALIDO', error: 'Tipo de paso inválido (semanal o evento).' };
+    return { ok: false, codigo: 'PASO_INVALIDO', error: 'Tipo de paso inválido (semanal, evento o checkpoint).' };
   }
   if (!tituloLimpio) {
     return { ok: false, codigo: 'PASO_INVALIDO', error: 'Ingresa un título para el paso.' };
@@ -606,6 +607,7 @@ export function validarPasoRuta(pasosExistentes = [], {
         (p) =>
           !p.deleted &&
           p.tipo !== 'evento' &&
+          p.tipo !== 'checkpoint' &&
           p.estado !== 'movido' &&
           p.metaId === metaId &&
           Number(p.semana) === semNum &&
@@ -621,6 +623,20 @@ export function validarPasoRuta(pasosExistentes = [], {
     }
   }
 
+  let ordenVal = null;
+  if (orden !== null && orden !== undefined && orden !== '') {
+    const ordNum = Number(orden);
+    if (!Number.isInteger(ordNum) || ordNum < 1) {
+      return { ok: false, codigo: 'PASO_INVALIDO', error: 'El orden del checkpoint debe ser un entero >= 1.' };
+    }
+    ordenVal = ordNum;
+  } else if (tipoVal === 'checkpoint') {
+    ordenVal =
+      pasosExistentes.filter(
+        (p) => !p.deleted && p.metaId === metaId && p.tipo === 'checkpoint' && p.id !== id
+      ).length + 1;
+  }
+
   const unidReg = Number(unidadesRegistradas || 0);
   if (!Number.isFinite(unidReg) || unidReg < 0) {
     return { ok: false, codigo: 'PASO_INVALIDO', error: 'Las unidades registradas deben ser >= 0.' };
@@ -633,6 +649,7 @@ export function validarPasoRuta(pasosExistentes = [], {
       metaId,
       tipo: tipoVal,
       semana: semVal,
+      orden: ordenVal,
       origenSemana: origenSemana ? Number(origenSemana) : null,
       titulo: tituloLimpio,
       cantidadObjetivo: cantNum,
@@ -756,6 +773,7 @@ export function progresoSemana({ semana, metaId = null, pasos = [], tareas = [] 
     (p) =>
       !p.deleted &&
       p.tipo !== 'evento' &&
+      p.tipo !== 'checkpoint' &&
       p.estado !== 'movido' &&
       Number(p.semana) === Number(semana) &&
       (!metaId || p.metaId === metaId)
@@ -789,6 +807,7 @@ export function progresoMes({ mes, metaId = null, pasos = [], tareas = [] }) {
     (p) =>
       !p.deleted &&
       p.tipo !== 'evento' &&
+      p.tipo !== 'checkpoint' &&
       p.estado !== 'movido' &&
       Number(p.semana) >= sIni &&
       Number(p.semana) <= sFin &&
@@ -1619,7 +1638,7 @@ export function eventosCelebracion(estadoAntes = {}, estadoDespues = {}) {
     eventos.push({
       tipo: 'racha_sumada',
       intensidad: 'media',
-      frase: `¡Racha de ${rDesp} días! Seguís sumando ritmo.`,
+      frase: `¡Racha de ${rDesp} ${rDesp === 1 ? 'día' : 'días'}! Seguís sumando ritmo.`,
       estadoMascota: 'festeja',
     });
   }
@@ -2061,4 +2080,137 @@ export function debeDispararNotificaciones({
   }
 
   return avisos;
+}
+
+function parseMinutosHHMM(hhmm) {
+  if (typeof hhmm !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+/**
+ * V4 (17.2): Valida una lista de Time Blocks del PlanAnual.
+ */
+export function validarTimeBlocks(timeBlocks = []) {
+  if (timeBlocks === null || timeBlocks === undefined) {
+    return { ok: true, timeBlocks: [] };
+  }
+  if (!Array.isArray(timeBlocks)) {
+    return { ok: false, codigo: 'TIMEBLOCK_INVALIDO', error: 'timeBlocks debe ser una lista.' };
+  }
+  const limpios = [];
+  for (const b of timeBlocks) {
+    if (!b || typeof b !== 'object') {
+      return { ok: false, codigo: 'TIMEBLOCK_INVALIDO', error: 'Cada bloque horario debe ser un objeto.' };
+    }
+    const titulo = String(b.titulo || '').trim();
+    if (!titulo) {
+      return { ok: false, codigo: 'TIMEBLOCK_INVALIDO', error: 'Cada bloque horario necesita un título.' };
+    }
+    const dias = Array.isArray(b.diasSemana)
+      ? Array.from(new Set(b.diasSemana.map((d) => Number(d))))
+      : [];
+    if (dias.length === 0 || dias.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) {
+      return {
+        ok: false,
+        codigo: 'TIMEBLOCK_INVALIDO',
+        error: 'diasSemana debe incluir días válidos entre 1 (Lunes) y 7 (Domingo).',
+      };
+    }
+    const minIni = parseMinutosHHMM(b.horaInicio);
+    const minFin = parseMinutosHHMM(b.horaFin);
+    if (minIni === null || minFin === null || minIni >= minFin) {
+      return {
+        ok: false,
+        codigo: 'TIMEBLOCK_INVALIDO',
+        error: 'El horario del bloque es inválido (horaInicio debe ser menor a horaFin).',
+      };
+    }
+    const durPomo = b.duracionPomodoroMin === undefined || b.duracionPomodoroMin === null
+      ? 25
+      : Number(b.duracionPomodoroMin);
+    if (!Number.isInteger(durPomo) || durPomo < 5 || durPomo > 180) {
+      return {
+        ok: false,
+        codigo: 'TIMEBLOCK_INVALIDO',
+        error: 'duracionPomodoroMin debe ser un entero entre 5 y 180.',
+      };
+    }
+    limpios.push({
+      id: b.id || crypto.randomUUID(),
+      titulo,
+      diasSemana: dias.sort((a, z) => a - z),
+      horaInicio: b.horaInicio,
+      horaFin: b.horaFin,
+      duracionPomodoroMin: durPomo,
+    });
+  }
+  return { ok: true, timeBlocks: limpios };
+}
+
+/**
+ * V4 (17.2): Devuelve el Time Block activo según día ISO (1..7) y hora actual en timezone.
+ * Si no hay bloque en curso, devuelve null.
+ */
+export function timeBlockActivo(
+  timeBlocks = [],
+  ahora = new Date(),
+  timezone = 'America/Argentina/Buenos_Aires'
+) {
+  if (!Array.isArray(timeBlocks) || timeBlocks.length === 0) return null;
+  const fecha = ahora instanceof Date ? ahora : new Date(ahora);
+  if (Number.isNaN(fecha.getTime())) return null;
+
+  const shortDia = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(fecha);
+  const diaIso = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[shortDia];
+  const horaActual = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(fecha);
+  const minAhora = parseMinutosHHMM(horaActual);
+  if (!diaIso || minAhora === null) return null;
+
+  for (const bloque of timeBlocks) {
+    if (!bloque || bloque.deleted) continue;
+    const dias = Array.isArray(bloque.diasSemana) ? bloque.diasSemana.map(Number) : [];
+    if (!dias.includes(diaIso)) continue;
+    const minIni = parseMinutosHHMM(bloque.horaInicio);
+    const minFin = parseMinutosHHMM(bloque.horaFin);
+    if (minIni === null || minFin === null || minIni >= minFin) continue;
+    if (minAhora >= minIni && minAhora < minFin) {
+      const duracionTotal = minFin - minIni;
+      const minutosRestantes = minFin - minAhora;
+      const progresoPct = Math.min(100, Math.max(0, Math.round(((minAhora - minIni) / duracionTotal) * 100)));
+      return {
+        bloque,
+        minutosRestantes,
+        progresoPct,
+        horaFin: bloque.horaFin,
+      };
+    }
+  }
+  return null;
+}
+
+export function esTimeBlockEditable(
+  bloque,
+  ahora = new Date(),
+  timezone = 'America/Argentina/Buenos_Aires'
+) {
+  if (!bloque) return true;
+  return timeBlockActivo([bloque], ahora, timezone) === null;
+}
+
+/**
+ * V4 (17.3): Impide que una MetaTrimestral sea creada/duplicada como hábito.
+ */
+export function esHabitoCopiaDeMeta(habito, metas = []) {
+  if (!habito || habito.deleted) return false;
+  const nombreNorm = String(habito.nombre || '').trim().toLowerCase();
+  if (!nombreNorm) return false;
+  return (metas || []).some(
+    (m) => !m.deleted && m.activa !== false && String(m.titulo || '').trim().toLowerCase() === nombreNorm
+  );
 }

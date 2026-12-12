@@ -13,7 +13,9 @@ import {
   debeDispararNotificacion,
   debeDispararNotificaciones,
   esDomingoCierreTrimestre,
+  esHabitoCopiaDeMeta,
   esMetricaControlable,
+  esTimeBlockEditable,
   estadoDia,
   estadoPlan,
   estadoPretemporada,
@@ -42,11 +44,13 @@ import {
   segmentosAnilloPorMeta,
   semanaDelTrimestre,
   sugerirRocaHoy,
+  timeBlockActivo,
   trimestreDetallable,
   trimestresConsecutivos,
   validarMeta12S,
   validarPasoRuta,
   validarSubmetas,
+  validarTimeBlocks,
   valorActualDerivadoMeta,
 } from '../src/domain/reglas.js';
 
@@ -629,6 +633,9 @@ test('Fase 11.1: eventosCelebracion dispara festejos positivos y [] al desmarcar
   assert.equal(evCierreBajo[0].tipo, 'semana_cerrada');
   assert.equal(evCierreBajo[0].estadoMascota, 'festeja');
 
+  const evRacha1 = eventosCelebracion({ rachaActual: 0 }, { rachaActual: 1 });
+  assert.equal(evRacha1[0].frase, '¡Racha de 1 día! Seguís sumando ritmo.');
+
   // Al desmarcar no dispara celebraciones
   const evDesmarcar = eventosCelebracion(
     { tareasHoy: [{ id: 't1', esHighlight: true, estado: 'hecha' }], cumplimientoPct: 100 },
@@ -828,4 +835,83 @@ test('Fase 13.1: récords personales, insightSemanal (desde semana 3) y debeDisp
   assert.equal(avHab1.renotify, false);
   assert.equal(avHab1.actions.length, 2);
   assert.ok(avisos.some((a) => a.habitoId === 'h2' && a.fuePospuesto));
+});
+
+test('Fase 17 (V4): timeBlockActivo, esTimeBlockEditable y validarTimeBlocks', () => {
+  const tz = 'America/Argentina/Buenos_Aires';
+  const tbCheck = validarTimeBlocks([
+    {
+      id: 'tb1',
+      titulo: 'Enfoque mañana',
+      diasSemana: [1, 2, 3, 4, 5],
+      horaInicio: '09:00',
+      horaFin: '11:00',
+      duracionPomodoroMin: 25,
+    },
+  ]);
+  assert.equal(tbCheck.ok, true);
+  assert.equal(tbCheck.timeBlocks.length, 1);
+
+  const tbBadHora = validarTimeBlocks([
+    { titulo: 'Inválido', diasSemana: [1], horaInicio: '14:00', horaFin: '13:00' },
+  ]);
+  assert.equal(tbBadHora.ok, false);
+  assert.equal(tbBadHora.codigo, 'TIMEBLOCK_INVALIDO');
+
+  const tbBadDia = validarTimeBlocks([
+    { titulo: 'Inválido', diasSemana: [8], horaInicio: '09:00', horaFin: '10:00' },
+  ]);
+  assert.equal(tbBadDia.ok, false);
+
+  // Viernes 2026-12-11 a las 10:00 AR (13:00 UTC) -> activo al 50%, quedan 60 min, no editable
+  const viernes10 = new Date('2026-12-11T13:00:00Z');
+  const activo = timeBlockActivo(tbCheck.timeBlocks, viernes10, tz);
+  assert.ok(activo);
+  assert.equal(activo.bloque.id, 'tb1');
+  assert.equal(activo.minutosRestantes, 60);
+  assert.equal(activo.progresoPct, 50);
+  assert.equal(activo.horaFin, '11:00');
+  assert.equal(esTimeBlockEditable(tbCheck.timeBlocks[0], viernes10, tz), false);
+
+  // Viernes a las 12:00 AR (15:00 UTC) -> null y editable
+  const viernes12 = new Date('2026-12-11T15:00:00Z');
+  assert.equal(timeBlockActivo(tbCheck.timeBlocks, viernes12, tz), null);
+  assert.equal(esTimeBlockEditable(tbCheck.timeBlocks[0], viernes12, tz), true);
+
+  // Sábado a las 10:00 AR -> día no incluido -> null
+  const sabado10 = new Date('2026-12-12T13:00:00Z');
+  assert.equal(timeBlockActivo(tbCheck.timeBlocks, sabado10, tz), null);
+});
+
+test('Fase 17 (V4): checkpoints libres (orden 1..N sin semana fija) y no-duplicación de metas como hábitos', () => {
+  const titulos = ['Armar CV', 'Enviar CVs', 'Ir a entrevistas', 'Que me acepten', 'Mantenerme 3 semanas'];
+  const checkpoints = [];
+  for (let i = 0; i < titulos.length; i++) {
+    const r = validarPasoRuta(checkpoints, {
+      id: `ck_${i + 1}`,
+      metaId: 'm_trabajo',
+      tipo: 'checkpoint',
+      orden: i + 1,
+      titulo: titulos[i],
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.paso.semana, null);
+    assert.equal(r.paso.orden, i + 1);
+    checkpoints.push(r.paso);
+  }
+  assert.equal(checkpoints.length, 5); // supera 3 pasos porque no está atado al límite semanal RN003
+
+  const ordenBad = validarPasoRuta([], { metaId: 'm_trabajo', tipo: 'checkpoint', orden: 0, titulo: 'Mal' });
+  assert.equal(ordenBad.ok, false);
+
+  checkpoints[0].estado = 'hecho';
+  checkpoints[1].estado = 'hecho';
+  const meta = { id: 'm_trabajo', titulo: 'Conseguir trabajo estable', metricaNombre: 'Checkpoints', valorObjetivo: 5 };
+  const prog = progresoMeta(meta, checkpoints, []);
+  assert.equal(prog.porcentaje, 40);
+
+  // Una MetaTrimestral nunca puede crearse como hábito
+  const metas = [{ id: 'm1', titulo: 'Conseguir trabajo estable', activa: true, deleted: false }];
+  assert.equal(esHabitoCopiaDeMeta({ nombre: 'Conseguir trabajo estable' }, metas), true);
+  assert.equal(esHabitoCopiaDeMeta({ nombre: 'Hidratación' }, metas), false);
 });

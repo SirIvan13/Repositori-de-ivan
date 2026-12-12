@@ -400,3 +400,125 @@ test('Payload de notificación miércoles y domingo desde estado guardado', () =
   assert.match(pMiercoles.body, /^Checkpoint de mitad de semana\n/);
   assert.match(pDomingo.body, /^Es hora de planificar la semana\n/);
 });
+
+test('Fase 17 (V4 HTTP): persistencia local sin SYNC_TOKEN en 127.0.0.1 y validaciones timeBlocks / meta-como-hábito', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p12s-v4-local-'));
+  const dbPath = path.join(dir, 'db.json');
+  const app = createApp({ dbPath, syncToken: '', enableScheduler: false });
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Health indica requiereToken: false en modo local
+    const rHealth = await fetch(`${baseUrl}/api/health`);
+    assert.equal(rHealth.status, 200);
+    assert.equal((await rHealth.json()).requiereToken, false);
+
+    // 2. GET /api/state y POST /api/sync sin Authorization funcionan en localhost
+    const rState0 = await fetch(`${baseUrl}/api/state`);
+    assert.equal(rState0.status, 200);
+
+    const now = Date.now();
+    const rSyncOk = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        planesAnuales: [{
+          id: 'plan_2027',
+          anio: 2027,
+          mision: 'Avanzar con foco',
+          timeBlocks: [{
+            id: 'tb_m',
+            titulo: 'Mañana',
+            diasSemana: [1, 2, 3, 4, 5],
+            horaInicio: '09:00',
+            horaFin: '11:00',
+            duracionPomodoroMin: 25,
+          }],
+          armando: false,
+          updatedAt: now,
+          deleted: false,
+        }],
+        metas: [{
+          id: 'm_q1',
+          titulo: 'Conseguir trabajo estable',
+          metricaNombre: 'Checkpoints cumplidos',
+          valorActual: 0,
+          valorObjetivo: 5,
+          fechaFin: '2027-03-31',
+          trimestre: 1,
+          anio: 2027,
+          activa: true,
+          updatedAt: now,
+          deleted: false,
+        }],
+        pasosRuta: [
+          { id: 'ck1', metaId: 'm_q1', tipo: 'checkpoint', orden: 1, titulo: 'Armar CV', estado: 'pendiente', updatedAt: now, deleted: false },
+          { id: 'ck2', metaId: 'm_q1', tipo: 'checkpoint', orden: 2, titulo: 'Enviar CVs', estado: 'pendiente', updatedAt: now, deleted: false },
+          { id: 'ck3', metaId: 'm_q1', tipo: 'checkpoint', orden: 3, titulo: 'Ir a entrevistas', estado: 'pendiente', updatedAt: now, deleted: false },
+          { id: 'ck4', metaId: 'm_q1', tipo: 'checkpoint', orden: 4, titulo: 'Que me acepten', estado: 'pendiente', updatedAt: now, deleted: false },
+        ],
+      }),
+    });
+    assert.equal(rSyncOk.status, 200);
+    const bodySync = await rSyncOk.json();
+    assert.equal(bodySync.planesAnuales[0].timeBlocks.length, 1);
+    assert.equal(bodySync.pasosRuta.length, 4);
+
+    // 3. Rechaza crear MetaTrimestral como hábito (400 HABITO_DUPLICA_META)
+    const rHabDup = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        habitos: [{
+          id: 'h_dup',
+          nombre: 'Conseguir trabajo estable',
+          habitoPrevio: 'Abrir PC',
+          disparadorRutina: 'termino desayuno',
+          accion: 'Mandar CV',
+          updatedAt: now + 10,
+          deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rHabDup.status, 400);
+    assert.equal((await rHabDup.json()).codigo, 'HABITO_DUPLICA_META');
+
+    // 4. Rechaza timeBlock inválido (400 TIMEBLOCK_INVALIDO)
+    const rTbBad = await fetch(`${baseUrl}/api/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        planesAnuales: [{
+          id: 'plan_2027',
+          anio: 2027,
+          timeBlocks: [{ titulo: 'Mal', diasSemana: [1], horaInicio: '18:00', horaFin: '12:00' }],
+          updatedAt: now + 20,
+          deleted: false,
+        }],
+      }),
+    });
+    assert.equal(rTbBad.status, 400);
+    assert.equal((await rTbBad.json()).codigo, 'TIMEBLOCK_INVALIDO');
+  } finally {
+    server.close();
+  }
+
+  // 5. Verificar persistencia real en disco al reiniciar otra instancia sobre el mismo dbPath
+  const app2 = createApp({ dbPath, syncToken: '', enableScheduler: false });
+  const srv2 = app2.listen(0);
+  await new Promise((resolve) => srv2.once('listening', resolve));
+  try {
+    const rPersisted = await fetch(`http://127.0.0.1:${srv2.address().port}/api/state`);
+    assert.equal(rPersisted.status, 200);
+    const dataP = await rPersisted.json();
+    assert.equal(dataP.planesAnuales.length, 1);
+    assert.equal(dataP.planesAnuales[0].armando, false);
+    assert.equal(dataP.pasosRuta.length, 4);
+  } finally {
+    srv2.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

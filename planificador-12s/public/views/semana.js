@@ -1,13 +1,12 @@
 import {
+  esHabitoCopiaDeMeta,
   estadoDia,
-  inferirTrimestre,
   obtenerTareasActivas,
   progresoPaso,
   segmentosAnilloPorMeta,
-  semanaDelTrimestre,
-  trimestreDetallable,
 } from '/domain/reglas.js';
 import { renderAnilloSegmentadoSVG } from '/fx.js';
+import { ICON_EDIT } from '/icons.js';
 
 let diaSeleccionado = null;
 let objetivoExpandidoId = null;
@@ -34,24 +33,33 @@ export function renderSemana(ctx) {
     diaSeleccionado = hoy;
   }
 
-  const semInfo = semanaDelTrimestre(new Date());
   const letras = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
   const nombresDia = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+  const metasActivas = ctx.state.metas.filter((m) => !m.deleted && m.activa !== false);
 
-  // Encabezado + franja semanal
+  // Encabezado + franja semanal + botón Editar
   const cardFranja = document.createElement('article');
   cardFranja.className = 'card';
-  cardFranja.innerHTML = `
-    <div class="section-head">
-      <h2>Semana ${semInfo.semana}${semInfo.esRevision ? ' (revisión)' : ''}</h2>
-      <span class="muted">${lunes.slice(5)} a ${domingo.slice(5)} · Q${semInfo.trimestre}</span>
-    </div>
-  `;
+  const headSem = document.createElement('div');
+  headSem.className = 'section-head';
+  headSem.innerHTML = `<div><h2>Esta semana</h2><div class="muted">${lunes.slice(8)}/${lunes.slice(5, 7)} al ${domingo.slice(8)}/${domingo.slice(5, 7)}</div></div>`;
+  const btnEdSem = document.createElement('button');
+  btnEdSem.type = 'button';
+  btnEdSem.className = 'btn-sm btn-edit-view';
+  btnEdSem.innerHTML = `${ICON_EDIT}<span>Editar</span>`;
+  btnEdSem.addEventListener('click', () => {
+    if (typeof ctx.editarEnPlan === 'function') ctx.editarEnPlan('actividades');
+    else ctx.mostrarVista('plan');
+  });
+  headSem.appendChild(btnEdSem);
+  cardFranja.appendChild(headSem);
 
   const grid = document.createElement('div');
   grid.className = 'week-grid';
 
-  const habitosActivos = ctx.state.habitos.filter((h) => !h.deleted);
+  const habitosActivos = ctx.state.habitos.filter(
+    (h) => !h.deleted && !esHabitoCopiaDeMeta(h, metasActivas)
+  );
   const fechasSemana = [];
   const tareasSemanaAll = [];
   const habitosSemanaAll = [];
@@ -183,94 +191,55 @@ export function renderSemana(ctx) {
   }
   root.appendChild(cardDia);
 
-  // Objetivos de la semana (PasoRuta de la semana actual del trimestre detallable)
-  const trimDet = trimestreDetallable();
-  const metaAct = ctx.state.metas.find(
-    (m) => !m.deleted && m.activa !== false && (m.trimestre || inferirTrimestre(m.fechaFin)) === trimDet.trimestre
-  );
-  const pasosSemana = ctx.state.pasosRuta.filter(
-    (p) =>
-      !p.deleted &&
-      p.tipo !== 'evento' &&
-      p.estado !== 'movido' &&
-      Number(p.semana) === semInfo.semana &&
-      (!metaAct || p.metaId === metaAct.id)
-  );
+  // Resumen de actividades de la semana (solo progreso)
+  const tareasSemanaActivas = obtenerTareasActivas(tareasSemanaAll);
+  const hechasSem = tareasSemanaActivas.filter((t) => t.estado === 'hecha').length;
+  const cardResumenAct = document.createElement('article');
+  cardResumenAct.className = 'card';
+  const pctActSem = tareasSemanaActivas.length > 0 ? Math.round((hechasSem / tareasSemanaActivas.length) * 100) : 0;
+  cardResumenAct.innerHTML = `
+    <div class="section-head">
+      <h2 class="section-label">Actividades de la semana</h2>
+      <span class="pill">${hechasSem}/${tareasSemanaActivas.length}</span>
+    </div>
+    <div class="bar"><div class="bar-fill" style="width:${pctActSem}%;"></div></div>
+  `;
+  root.appendChild(cardResumenAct);
 
-  const secObj = document.createElement('div');
-  secObj.className = 'section-block';
-  secObj.innerHTML = `<div class="section-head"><h2 class="section-label">Objetivos de la semana</h2></div>`;
-
-  if (pasosSemana.length === 0) {
-    const cardE = document.createElement('article');
-    cardE.className = 'card';
-    cardE.innerHTML = `<div class="item-title" style="margin-bottom:6px;">Sin objetivos cargados para esta semana</div><div class="muted" style="margin-bottom:10px;">Agregá pasos a tu ruta desde Plan para ver el avance acá.</div>`;
-    cardE.appendChild(ctx.crearBotonSimple('Configurar en Plan', () => ctx.mostrarVista('plan'), 'primary'));
-    secObj.appendChild(cardE);
-  } else {
-    const stackObj = document.createElement('div');
-    stackObj.className = 'cards-stack';
-    for (const p of pasosSemana) {
-      const prog = progresoPaso(p, ctx.state.tareas);
-      const cardP = document.createElement('article');
-      cardP.className = 'row-card';
-      cardP.innerHTML = `
-        <div class="section-head" style="margin-bottom:4px;">
-          <b>${p.titulo}</b>
-          <span class="pill">${prog.hechas}/${prog.total}</span>
-        </div>
-        <div class="bar ${prog.porcentaje >= 100 ? 'ok' : ''}"><div class="bar-fill" style="width:${prog.porcentaje}%"></div></div>
-      `;
-      cardP.style.cursor = 'pointer';
-      cardP.addEventListener('click', () => {
-        objetivoExpandidoId = objetivoExpandidoId === p.id ? null : p.id;
-        ctx.render();
-      });
-
-      if (objetivoExpandidoId === p.id) {
-        const vinculadas = ctx.state.tareas.filter((t) => !t.deleted && t.pasoId === p.id);
-        const det = document.createElement('div');
-        det.className = 'row-drawer';
-        if (vinculadas.length === 0) {
-          det.innerHTML = '<div class="muted">Sin tareas vinculadas todavía.</div>';
-        } else {
-          for (const tv of vinculadas) {
-            const line = document.createElement('div');
-            line.className = 'muted';
-            line.textContent = `${tv.fecha} · ${tv.titulo} (${tv.estado})`;
-            det.appendChild(line);
-          }
-        }
-        cardP.appendChild(det);
-      }
-
-      stackObj.appendChild(cardP);
-    }
-    secObj.appendChild(stackObj);
-  }
-  root.appendChild(secObj);
-
-  // Hábitos de la semana
+  // Hábitos de la semana con 7 círculos claros L-D
   const cardHabSem = document.createElement('article');
   cardHabSem.className = 'card';
-  cardHabSem.innerHTML = '<div class="section-head"><h2 class="section-label">Hábitos de la semana</h2></div>';
+  cardHabSem.innerHTML = `
+    <div class="section-head">
+      <h2 class="section-label">Hábitos de la semana</h2>
+      <span class="muted" style="font-size:11px;letter-spacing:0.25em;">L M X J V S D</span>
+    </div>
+  `;
   if (habitosActivos.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'muted';
-    empty.textContent = 'Aún no hay hábitos configurados.';
+    empty.textContent = 'Aún no hay hábitos diarios configurados.';
     cardHabSem.appendChild(empty);
   } else {
     for (const h of habitosActivos) {
-      const marcas = fechasSemana.map((f) => {
-        const reg = ctx.state.registrosHabitos.find((r) => !r.deleted && r.habitoId === h.id && r.fecha === f);
-        if (reg?.estado === 'hecho') return '✓';
-        if (reg?.estado === 'no_hecho' || f < hoy) return '┄';
-        return '·';
-      });
       const row = document.createElement('div');
       row.className = 'row-main';
-      row.style.minHeight = '32px';
-      row.innerHTML = `<span class="row-text">${h.nombre}</span><span class="muted">${marcas.join(' ')}</span>`;
+      row.style.minHeight = '40px';
+      const txt = document.createElement('span');
+      txt.className = 'row-text';
+      txt.textContent = h.nombre;
+      const dots = document.createElement('span');
+      dots.className = 'week-hab-dots';
+      dots.setAttribute('aria-label', `Cumplimiento semanal de ${h.nombre}`);
+      fechasSemana.forEach((f, idx) => {
+        const reg = ctx.state.registrosHabitos.find((r) => !r.deleted && r.habitoId === h.id && r.fecha === f);
+        const cls = reg?.estado === 'hecho' ? 'hecho' : (reg?.estado === 'no_hecho' || f < hoy) ? 'pasado' : 'pendiente';
+        const dot = document.createElement('span');
+        dot.className = `week-hab-dot ${cls}`;
+        dot.title = `${nombresDia[idx]}: ${cls}`;
+        dots.appendChild(dot);
+      });
+      row.append(txt, dots);
       cardHabSem.appendChild(row);
     }
   }
